@@ -1517,40 +1517,37 @@ const MiClase = () => {
                   <button
                     type="button"
                     onClick={() => setSeccionActiva('evento')}
-                    className="w-full text-left overflow-hidden touch-manipulation transition-transform active:scale-[0.98] rounded-3xl border border-savia-sandSoft/90 bg-white/80 shadow-sm hover:border-savia-terra/40"
+                    className={`w-full text-left p-5 touch-manipulation transition-transform active:scale-[0.98] ${cardCls} hover:border-savia-terra/40`}
                   >
-                    <div className="relative h-36 overflow-hidden">
-                      <img
-                        src={eventoCierre.imagenUrl}
-                        alt=""
-                        className="absolute inset-0 h-full w-full object-cover object-[center_35%]"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-savia-ink/75 via-savia-ink/25 to-transparent" />
-                      <div className="absolute bottom-0 left-0 right-0 p-4 text-left text-white">
-                        <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-white/85">
-                          <Waves className="w-3.5 h-3.5" />
-                          Evento especial
-                        </p>
-                        <p className="mt-1 font-saviaDisplay text-xl leading-tight">
-                          {eventoCierre.titulo}
-                        </p>
+                    <div className="flex items-start gap-4">
+                      <div className="h-12 w-12 flex-shrink-0 overflow-hidden rounded-2xl bg-savia-creamDeep ring-1 ring-savia-sandSoft">
+                        <img
+                          src={eventoCierre.imagenUrl}
+                          alt=""
+                          className="h-full w-full object-cover object-[center_28%]"
+                        />
                       </div>
-                    </div>
-                    <div className="px-4 py-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm text-savia-ink">
-                          {eventoCierre.fechaLabel} · {eventoCierre.hora} hs
+                      <div className="min-w-0 flex-1">
+                        <p className={`text-lg font-semibold ${ink}`}>Evento en la playa</p>
+                        <p className={`text-sm mt-1 leading-snug ${muted}`}>
+                          {eventoCierre.fechaLabel} · {eventoCierre.hora} hs · {eventoCierre.lugar}
                         </p>
-                        <p className="text-xs text-savia-muted mt-0.5 truncate">
-                          {eventoCierre.lugar}
+                        <p
+                          className={`mt-3 inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            eventoCierre.anotado
+                              ? eventoCierre.senaPagada
+                                ? 'bg-savia-oliveSoft text-savia-oliveDeep'
+                                : 'bg-amber-100 text-amber-950'
+                              : 'bg-savia-terraSoft text-savia-terraDeep'
+                          }`}
+                        >
                           {eventoCierre.anotado
                             ? eventoCierre.senaPagada
-                              ? ' · Anotada · Seña ok'
-                              : ' · Anotada · Seña pendiente'
-                            : ' · Cupos abiertos'}
+                              ? 'Anotada · Seña ok'
+                              : 'Anotada · Seña pendiente'
+                            : 'Cupos abiertos'}
                         </p>
                       </div>
-                      <ChevronRight className="w-5 h-5 text-savia-terra flex-shrink-0" />
                     </div>
                   </button>
                 )}
@@ -2424,19 +2421,35 @@ const MiClase = () => {
           <button
             type="button"
             onClick={() => setSeccionActiva('evento')}
-            className="w-full mb-4 text-left overflow-hidden touch-manipulation transition-transform active:scale-[0.98] rounded-3xl border border-savia-sandSoft/90 bg-white/80 shadow-sm"
+            className={`w-full mb-4 text-left p-5 touch-manipulation transition-transform active:scale-[0.98] ${cardCls}`}
           >
-            <div className="relative h-28 overflow-hidden">
-              <img
-                src={eventoCierre.imagenUrl}
-                alt=""
-                className="absolute inset-0 h-full w-full object-cover object-[center_35%]"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-savia-ink/75 via-savia-ink/20 to-transparent" />
-              <div className="absolute bottom-0 left-0 right-0 p-4 text-white">
-                <p className="font-saviaDisplay text-lg leading-tight">{eventoCierre.titulo}</p>
-                <p className="text-xs mt-1 text-white/85">
+            <div className="flex items-start gap-4">
+              <div className="h-12 w-12 flex-shrink-0 overflow-hidden rounded-2xl bg-savia-creamDeep ring-1 ring-savia-sandSoft">
+                <img
+                  src={eventoCierre.imagenUrl}
+                  alt=""
+                  className="h-full w-full object-cover object-[center_28%]"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className={`text-lg font-semibold ${ink}`}>Evento en la playa</p>
+                <p className={`text-sm mt-1 leading-snug ${muted}`}>
                   {eventoCierre.fechaLabel} · {eventoCierre.hora} hs · {eventoCierre.lugar}
+                </p>
+                <p
+                  className={`mt-3 inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    eventoCierre.anotado
+                      ? eventoCierre.senaPagada
+                        ? 'bg-savia-oliveSoft text-savia-oliveDeep'
+                        : 'bg-amber-100 text-amber-950'
+                      : 'bg-savia-terraSoft text-savia-terraDeep'
+                  }`}
+                >
+                  {eventoCierre.anotado
+                    ? eventoCierre.senaPagada
+                      ? 'Anotada · Seña ok'
+                      : 'Anotada · Seña pendiente'
+                    : 'Cupos abiertos'}
                 </p>
               </div>
             </div>

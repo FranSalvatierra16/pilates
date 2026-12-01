@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Calendar, UserPlus, UserMinus, Loader2, History, Sparkles, LogOut, ArrowLeft, RefreshCw, CheckCircle2, User, Lock, HeartPulse, ChevronRight, Clock3 } from 'lucide-react';
+import { Calendar, UserPlus, UserMinus, Loader2, History, Sparkles, LogOut, ArrowLeft, RefreshCw, CheckCircle2, User, Lock, HeartPulse, ChevronRight, Waves, MapPin, Clock, ExternalLink } from 'lucide-react';
 import { DIAS_SEMANA } from '../types';
 import { formatDate, getFechaFromSemanaYDia, getSemanaActual, getRangoSemana, hoyISO, isCuotaPorVencer, isCuotaVenceHoy, isCuotaVencida } from '../utils/date';
 import { useToast } from '../components/ToastProvider';
@@ -293,10 +293,27 @@ const MiClase = () => {
   const [actioning, setActioning] = useState<string | null>(null);
   const [filtroDia, setFiltroDia] = useState<number | null>(null);
   const [filtroHorario, setFiltroHorario] = useState<'todos' | 'manana' | 'tarde'>('todos');
-  const [seccionActiva, setSeccionActiva] = useState<'inicio' | 'clases' | 'perfil'>('inicio');
+  const [seccionActiva, setSeccionActiva] = useState<'inicio' | 'clases' | 'perfil' | 'evento'>('inicio');
   const [ficha, setFicha] = useState<FichaSalud>(() => fichaVacia());
   const [fichaAbierta, setFichaAbierta] = useState(false);
   const [guardandoFicha, setGuardandoFicha] = useState(false);
+  const [eventoCierre, setEventoCierre] = useState<{
+    id: string;
+    titulo: string;
+    subtitulo: string;
+    descripcion: string;
+    eslogan: string;
+    fecha: string;
+    fechaLabel: string;
+    hora: string;
+    lugar: string;
+    senaMonto: number;
+    senaLink: string;
+    imagenUrl: string;
+    anotado: boolean;
+    senaPagada: boolean;
+  } | null>(null);
+  const [anotandoEvento, setAnotandoEvento] = useState(false);
   const [dniInput, setDniInput] = useState('');
   const [sucursales, setSucursales] = useState<SucursalOption[]>([]);
   const [enviandoDni, setEnviandoDni] = useState(false);
@@ -651,6 +668,64 @@ const MiClase = () => {
     if (seccionActiva !== 'perfil') setFichaAbierta(false);
   }, [seccionActiva]);
 
+  useEffect(() => {
+    if (seccionActiva === 'evento' && !eventoCierre) setSeccionActiva('inicio');
+  }, [seccionActiva, eventoCierre]);
+
+  useEffect(() => {
+    if (!portalAuth || !data) {
+      setEventoCierre(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const base = getBase();
+        const q =
+          portalAuth.type === 'token'
+            ? `token=${encodeURIComponent(portalAuth.token)}`
+            : `dni=${encodeURIComponent(portalAuth.dni)}&sucursalId=${encodeURIComponent(portalAuth.sucursalId)}`;
+        const res = await fetch(`${base}/api/alumno-portal/evento-cierre?${q}`);
+        const json = await res.json().catch(() => ({}));
+        if (cancelled || !res.ok) return;
+        setEventoCierre(json.visible && json.evento ? json.evento : null);
+      } catch {
+        if (!cancelled) setEventoCierre(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [portalAuth, data?.alumno?.id]);
+
+  const anotarseEventoCierre = async () => {
+    if (!portalAuth) return;
+    setAnotandoEvento(true);
+    try {
+      const base = getBase();
+      const auth =
+        portalAuth.type === 'token'
+          ? { token: portalAuth.token }
+          : { dni: portalAuth.dni, sucursalId: portalAuth.sucursalId };
+      const res = await fetchWithTimeout(`${base}/api/alumno-portal/evento-cierre/anotarse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(auth),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(json.error || 'No se pudo anotar al evento.');
+        return;
+      }
+      if (json.evento) setEventoCierre(json.evento);
+      toast.success('¡Listo! Ya estás anotada al evento.');
+    } catch {
+      toast.error('No se pudo anotar. Revisá tu conexión.');
+    } finally {
+      setAnotandoEvento(false);
+    }
+  };
+
   const guardarFicha = async () => {
     if (!portalAuth || !data) return;
     setGuardandoFicha(true);
@@ -977,6 +1052,7 @@ const MiClase = () => {
     setFiltroDia(null);
     setFiltroHorario('todos');
     setSeccionActiva('inicio');
+    setEventoCierre(null);
     setLoading(false);
     notifPromptHandledRef.current = false;
 
@@ -1436,8 +1512,157 @@ const MiClase = () => {
                     </div>
                   </div>
                 </button>
+
+                {eventoCierre && (
+                  <button
+                    type="button"
+                    onClick={() => setSeccionActiva('evento')}
+                    className="w-full text-left overflow-hidden touch-manipulation transition-transform active:scale-[0.98] rounded-3xl border border-savia-sandSoft/90 bg-white/80 shadow-sm hover:border-savia-terra/40"
+                  >
+                    <div className="relative h-36 overflow-hidden">
+                      <img
+                        src={eventoCierre.imagenUrl}
+                        alt=""
+                        className="absolute inset-0 h-full w-full object-cover object-[center_35%]"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-savia-ink/75 via-savia-ink/25 to-transparent" />
+                      <div className="absolute bottom-0 left-0 right-0 p-4 text-left text-white">
+                        <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-white/85">
+                          <Waves className="w-3.5 h-3.5" />
+                          Evento especial
+                        </p>
+                        <p className="mt-1 font-saviaDisplay text-xl leading-tight">
+                          {eventoCierre.titulo}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="px-4 py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm text-savia-ink">
+                          {eventoCierre.fechaLabel} · {eventoCierre.hora} hs
+                        </p>
+                        <p className="text-xs text-savia-muted mt-0.5 truncate">
+                          {eventoCierre.lugar}
+                          {eventoCierre.anotado
+                            ? eventoCierre.senaPagada
+                              ? ' · Anotada · Seña ok'
+                              : ' · Anotada · Seña pendiente'
+                            : ' · Cupos abiertos'}
+                        </p>
+                      </div>
+                      <ChevronRight className="w-5 h-5 text-savia-terra flex-shrink-0" />
+                    </div>
+                  </button>
+                )}
               </div>
             </div>
+          ) : seccionActiva === 'evento' && eventoCierre ? (
+            <>
+              <button
+                type="button"
+                onClick={irInicio}
+                className={`inline-flex items-center gap-1.5 text-sm font-medium mb-4 touch-manipulation ${
+                  isSavia ? 'text-savia-terra hover:text-savia-terraDeep' : 'text-primary-600'
+                }`}
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Volver al inicio
+              </button>
+
+              <article className="overflow-hidden rounded-3xl border border-savia-sandSoft bg-white/85 shadow-sm animate-savia-fade-up">
+                <div className="relative">
+                  <img
+                    src={eventoCierre.imagenUrl}
+                    alt={eventoCierre.titulo}
+                    className="w-full max-h-[28rem] object-cover object-top"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-savia-ink/80 via-savia-ink/30 to-transparent px-5 pb-5 pt-16 text-white">
+                    <p className="font-saviaDisplay text-[1.65rem] leading-tight tracking-tight">
+                      {eventoCierre.titulo}
+                    </p>
+                    <p className="mt-1 text-sm italic text-white/90">{eventoCierre.subtitulo}</p>
+                  </div>
+                </div>
+
+                <div className="space-y-4 p-5 text-left">
+                  <p className="text-sm leading-relaxed text-savia-ink">{eventoCierre.descripcion}</p>
+
+                  <ul className="space-y-2.5 text-sm text-savia-ink">
+                    <li className="flex items-center gap-2.5">
+                      <Calendar className="w-4 h-4 text-savia-terra flex-shrink-0" />
+                      {eventoCierre.fechaLabel}
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                      <Clock className="w-4 h-4 text-savia-terra flex-shrink-0" />
+                      {eventoCierre.hora} hs
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                      <MapPin className="w-4 h-4 text-savia-terra flex-shrink-0" />
+                      {eventoCierre.lugar}
+                    </li>
+                  </ul>
+
+                  <div className="rounded-2xl bg-savia-creamDeep/70 px-4 py-3 text-center text-sm text-savia-ink">
+                    {eventoCierre.eslogan}
+                  </div>
+
+                  <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">Seña</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
+                      ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+                    </p>
+                    <p className="mt-1 text-xs text-savia-muted">
+                      Pagala con el link de Mercado Pago. Después el estudio la confirma en la lista.
+                    </p>
+                  </div>
+
+                  {!eventoCierre.anotado ? (
+                    <button
+                      type="button"
+                      onClick={() => void anotarseEventoCierre()}
+                      disabled={anotandoEvento}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation disabled:opacity-60"
+                    >
+                      {anotandoEvento ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Waves className="w-4 h-4" />
+                      )}
+                      {anotandoEvento ? 'Anotándote…' : 'Quiero anotarme'}
+                    </button>
+                  ) : (
+                    <div className="space-y-3">
+                      <div
+                        className={`rounded-2xl px-4 py-3 text-sm font-medium ${
+                          eventoCierre.senaPagada
+                            ? 'bg-savia-oliveSoft text-savia-oliveDeep'
+                            : 'bg-amber-50 text-amber-950'
+                        }`}
+                      >
+                        {eventoCierre.senaPagada
+                          ? '¡Ya estás anotada y la seña figura pagada!'
+                          : 'Ya estás anotada. Falta confirmar la seña.'}
+                      </div>
+                      {eventoCierre.senaLink ? (
+                        <a
+                          href={eventoCierre.senaLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-olive px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          Pagar seña ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+                        </a>
+                      ) : (
+                        <p className="text-xs text-center text-savia-muted">
+                          El link de pago lo carga el estudio. Si no lo ves, escribinos por WhatsApp.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </article>
+            </>
           ) : seccionActiva === 'perfil' ? (
             <>
               <button
@@ -2085,7 +2310,108 @@ const MiClase = () => {
   }
 
   /* ─── Modo fijo (sin cambios mayores) ─── */
-  const seccionFijo = seccionActiva === 'perfil' ? 'perfil' : 'clases';
+  const seccionFijo =
+    seccionActiva === 'perfil' ? 'perfil' : seccionActiva === 'evento' ? 'evento' : 'clases';
+
+  if (seccionFijo === 'evento' && eventoCierre) {
+    return (
+      <div
+        className={`min-h-[100dvh] ${
+          isSavia ? 'portal-savia-shell font-savia' : 'bg-slate-100'
+        }`}
+      >
+        <div className="max-w-lg mx-auto px-4 pb-10 safe-top pt-4 sm:pt-6 animate-savia-fade-up">
+          <button
+            type="button"
+            onClick={() => setSeccionActiva('clases')}
+            className={`inline-flex items-center gap-1.5 text-sm font-medium mb-4 touch-manipulation ${
+              isSavia ? 'text-savia-terra hover:text-savia-terraDeep' : 'text-primary-600'
+            }`}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Volver
+          </button>
+          <article className="overflow-hidden rounded-3xl border border-savia-sandSoft bg-white/85 shadow-sm">
+            <div className="relative">
+              <img
+                src={eventoCierre.imagenUrl}
+                alt={eventoCierre.titulo}
+                className="w-full max-h-[28rem] object-cover object-top"
+              />
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-savia-ink/80 via-savia-ink/30 to-transparent px-5 pb-5 pt-16 text-white">
+                <p className="font-saviaDisplay text-[1.65rem] leading-tight tracking-tight">
+                  {eventoCierre.titulo}
+                </p>
+                <p className="mt-1 text-sm italic text-white/90">{eventoCierre.subtitulo}</p>
+              </div>
+            </div>
+            <div className="space-y-4 p-5 text-left">
+              <p className="text-sm leading-relaxed text-savia-ink">{eventoCierre.descripcion}</p>
+              <ul className="space-y-2.5 text-sm text-savia-ink">
+                <li className="flex items-center gap-2.5">
+                  <Calendar className="w-4 h-4 text-savia-terra flex-shrink-0" />
+                  {eventoCierre.fechaLabel}
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <Clock className="w-4 h-4 text-savia-terra flex-shrink-0" />
+                  {eventoCierre.hora} hs
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <MapPin className="w-4 h-4 text-savia-terra flex-shrink-0" />
+                  {eventoCierre.lugar}
+                </li>
+              </ul>
+              <div className="rounded-2xl bg-savia-creamDeep/70 px-4 py-3 text-center text-sm text-savia-ink">
+                {eventoCierre.eslogan}
+              </div>
+              <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">Seña</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
+                  ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+                </p>
+              </div>
+              {!eventoCierre.anotado ? (
+                <button
+                  type="button"
+                  onClick={() => void anotarseEventoCierre()}
+                  disabled={anotandoEvento}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation disabled:opacity-60"
+                >
+                  {anotandoEvento ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
+                  {anotandoEvento ? 'Anotándote…' : 'Quiero anotarme'}
+                </button>
+              ) : (
+                <div className="space-y-3">
+                  <div
+                    className={`rounded-2xl px-4 py-3 text-sm font-medium ${
+                      eventoCierre.senaPagada
+                        ? 'bg-savia-oliveSoft text-savia-oliveDeep'
+                        : 'bg-amber-50 text-amber-950'
+                    }`}
+                  >
+                    {eventoCierre.senaPagada
+                      ? '¡Ya estás anotada y la seña figura pagada!'
+                      : 'Ya estás anotada. Falta confirmar la seña.'}
+                  </div>
+                  {eventoCierre.senaLink ? (
+                    <a
+                      href={eventoCierre.senaLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-olive px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      Pagar seña ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+                    </a>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </article>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -2094,6 +2420,28 @@ const MiClase = () => {
       }`}
     >
       <div className="max-w-lg mx-auto px-4 pb-10 safe-top pt-4 sm:pt-6 animate-savia-fade-up">
+        {eventoCierre && (
+          <button
+            type="button"
+            onClick={() => setSeccionActiva('evento')}
+            className="w-full mb-4 text-left overflow-hidden touch-manipulation transition-transform active:scale-[0.98] rounded-3xl border border-savia-sandSoft/90 bg-white/80 shadow-sm"
+          >
+            <div className="relative h-28 overflow-hidden">
+              <img
+                src={eventoCierre.imagenUrl}
+                alt=""
+                className="absolute inset-0 h-full w-full object-cover object-[center_35%]"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-savia-ink/75 via-savia-ink/20 to-transparent" />
+              <div className="absolute bottom-0 left-0 right-0 p-4 text-white">
+                <p className="font-saviaDisplay text-lg leading-tight">{eventoCierre.titulo}</p>
+                <p className="text-xs mt-1 text-white/85">
+                  {eventoCierre.fechaLabel} · {eventoCierre.hora} hs · {eventoCierre.lugar}
+                </p>
+              </div>
+            </div>
+          </button>
+        )}
         <div className={`${cardCls} p-5 mb-4`}>
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex items-start gap-3">

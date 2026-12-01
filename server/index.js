@@ -442,6 +442,99 @@ async function seedAdminAndSucursal(db) {
   await migrateAlumnosFechaNacimiento(db);
   await migrateTurnosBloquearRecuperar(db);
   await migrateHorasProfes(db);
+  await migrateEventoCierre(db);
+}
+
+async function migrateEventoCierre(db) {
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS evento_inscripciones (
+        id TEXT PRIMARY KEY,
+        sucursal_id TEXT NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+        evento_id TEXT NOT NULL,
+        alumno_id TEXT NOT NULL REFERENCES alumnos(id) ON DELETE CASCADE,
+        sena_pagada BOOLEAN NOT NULL DEFAULT false,
+        anotado_por TEXT NOT NULL DEFAULT 'alumno',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (sucursal_id, evento_id, alumno_id)
+      )
+    `);
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS evento_ajustes (
+        sucursal_id TEXT NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+        evento_id TEXT NOT NULL,
+        sena_link TEXT,
+        PRIMARY KEY (sucursal_id, evento_id)
+      )
+    `);
+    await db.query(
+      'CREATE INDEX IF NOT EXISTS idx_evento_inscripciones_sucursal_evento ON evento_inscripciones(sucursal_id, evento_id)'
+    );
+  } catch (e) {
+    console.warn('Migración evento cierre:', e.message);
+  }
+}
+
+/** Evento Savia — clase de cierre en la playa. visibleSoloDnis vacío = todos los alumnos. */
+const EVENTO_CIERRE = {
+  id: 'savia-cierre-2026',
+  titulo: 'Clase de cierre de fin de año',
+  subtitulo: 'en la playa',
+  descripcion: 'Clase de Pilates Mat para cerrar el año todos juntos + Desayuno compartido',
+  eslogan: '¡Cerramos el año en movimiento y en buena compañía!',
+  fecha: '2026-12-12',
+  fechaLabel: 'Sábado 12/12',
+  hora: '08:00',
+  lugar: 'Playa Varese',
+  senaMonto: 5000,
+  imagenUrl: '/evento-cierre-2026.jpg',
+  /** Mientras probás: solo este DNI ve el evento en la app del alumno. Sacá el DNI (array vacío) para abrirlo a todos. */
+  visibleSoloDnis: ['43740931'],
+};
+
+function normalizarDniEvento(dni) {
+  return String(dni || '').replace(/\D/g, '');
+}
+
+function alumnoVeEventoCierre(dni) {
+  const solo = EVENTO_CIERRE.visibleSoloDnis || [];
+  if (!solo.length) return true;
+  return solo.includes(normalizarDniEvento(dni));
+}
+
+async function esSucursalSavia(db, sucursalId) {
+  const { rows } = await db.query('SELECT nombre_lugar FROM sucursales WHERE id = $1', [sucursalId]);
+  return /savia/i.test(rows[0]?.nombre_lugar || '');
+}
+
+async function senaLinkEvento(db, sucursalId) {
+  const { rows } = await db.query(
+    'SELECT sena_link FROM evento_ajustes WHERE sucursal_id = $1 AND evento_id = $2',
+    [sucursalId, EVENTO_CIERRE.id]
+  );
+  const fromDb = (rows[0]?.sena_link || '').trim();
+  if (fromDb) return fromDb;
+  return String(process.env.EVENTO_CIERRE_MP_LINK || '').trim();
+}
+
+function payloadEventoPublico(senaLink, inscripcion) {
+  return {
+    id: EVENTO_CIERRE.id,
+    titulo: EVENTO_CIERRE.titulo,
+    subtitulo: EVENTO_CIERRE.subtitulo,
+    descripcion: EVENTO_CIERRE.descripcion,
+    eslogan: EVENTO_CIERRE.eslogan,
+    fecha: EVENTO_CIERRE.fecha,
+    fechaLabel: EVENTO_CIERRE.fechaLabel,
+    hora: EVENTO_CIERRE.hora,
+    lugar: EVENTO_CIERRE.lugar,
+    senaMonto: EVENTO_CIERRE.senaMonto,
+    senaLink: senaLink || '',
+    imagenUrl: EVENTO_CIERRE.imagenUrl,
+    anotado: !!inscripcion,
+    senaPagada: !!inscripcion?.sena_pagada,
+    inscripcionId: inscripcion?.id || null,
+  };
 }
 
 async function initSchema() {
@@ -4567,6 +4660,239 @@ app.post('/api/alumno-portal/ficha-salud', async (req, res) => {
       console.error('Aviso de ficha:', err.message);
     }
     res.json({ ok: true, fichaSalud: guardada });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// --- Evento Savia: clase de cierre en la playa ---
+app.get('/api/alumno-portal/evento-cierre', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const token = (req.query.token || '').toString().trim();
+    const dni = (req.query.dni || '').toString().trim();
+    const sucursalId = (req.query.sucursalId || '').toString().trim();
+    const resolved = await resolveAlumnoPortal(db, { token, dni, sucursalId });
+    if (resolved.error) return res.status(resolved.error).json({ error: resolved.message });
+    const alumno = resolved.alumno;
+    if (!(await esSucursalSavia(db, alumno.sucursal_id))) {
+      return res.json({ visible: false, evento: null });
+    }
+    if (!alumnoVeEventoCierre(alumno.dni)) {
+      return res.json({ visible: false, evento: null });
+    }
+    const { rows } = await db.query(
+      `SELECT id, sena_pagada FROM evento_inscripciones
+        WHERE sucursal_id = $1 AND evento_id = $2 AND alumno_id = $3
+        LIMIT 1`,
+      [alumno.sucursal_id, EVENTO_CIERRE.id, alumno.id]
+    );
+    const link = await senaLinkEvento(db, alumno.sucursal_id);
+    res.json({ visible: true, evento: payloadEventoPublico(link, rows[0] || null) });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/alumno-portal/evento-cierre/anotarse', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const { token, dni, sucursalId } = req.body || {};
+    const resolved = await resolveAlumnoPortal(db, {
+      token: (token || '').toString().trim(),
+      dni: (dni || '').toString().trim(),
+      sucursalId: (sucursalId || '').toString().trim(),
+    });
+    if (resolved.error) return res.status(resolved.error).json({ error: resolved.message });
+    const alumno = resolved.alumno;
+    if (!(await esSucursalSavia(db, alumno.sucursal_id))) {
+      return res.status(403).json({ error: 'Este evento no está disponible en tu sede.' });
+    }
+    if (!alumnoVeEventoCierre(alumno.dni)) {
+      return res.status(403).json({ error: 'Todavía no está abierto el evento para tu cuenta.' });
+    }
+    const id = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO evento_inscripciones (id, sucursal_id, evento_id, alumno_id, sena_pagada, anotado_por)
+       VALUES ($1, $2, $3, $4, false, 'alumno')
+       ON CONFLICT (sucursal_id, evento_id, alumno_id) DO NOTHING`,
+      [id, alumno.sucursal_id, EVENTO_CIERRE.id, alumno.id]
+    );
+    const { rows } = await db.query(
+      `SELECT id, sena_pagada FROM evento_inscripciones
+        WHERE sucursal_id = $1 AND evento_id = $2 AND alumno_id = $3
+        LIMIT 1`,
+      [alumno.sucursal_id, EVENTO_CIERRE.id, alumno.id]
+    );
+    const link = await senaLinkEvento(db, alumno.sucursal_id);
+    res.json({ ok: true, evento: payloadEventoPublico(link, rows[0] || null) });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/evento-cierre', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    if (!(await esSucursalSavia(db, sid))) {
+      return res.status(404).json({ error: 'Evento no disponible en esta sede.' });
+    }
+    const link = await senaLinkEvento(db, sid);
+    const { rows: anotados } = await db.query(
+      `SELECT e.id, e.sena_pagada, e.anotado_por, e.created_at,
+              a.id AS alumno_id, a.nombre, a.apellido, a.dni, a.telefono
+         FROM evento_inscripciones e
+         JOIN alumnos a ON a.id = e.alumno_id
+        WHERE e.sucursal_id = $1 AND e.evento_id = $2
+        ORDER BY a.apellido ASC, a.nombre ASC`,
+      [sid, EVENTO_CIERRE.id]
+    );
+    const { rows: todos } = await db.query(
+      `SELECT a.id, a.nombre, a.apellido, a.dni, a.telefono
+         FROM alumnos a
+        WHERE a.sucursal_id = $1 AND a.activo IS DISTINCT FROM false
+        ORDER BY a.apellido ASC, a.nombre ASC`,
+      [sid]
+    );
+    const idsAnotados = new Set(anotados.map((r) => r.alumno_id));
+    const faltan = todos.filter((a) => !idsAnotados.has(a.id));
+    res.json({
+      evento: {
+        ...payloadEventoPublico(link, null),
+        visibleSoloDnis: EVENTO_CIERRE.visibleSoloDnis,
+        pruebaAlumno: (EVENTO_CIERRE.visibleSoloDnis || []).length > 0,
+      },
+      anotados: anotados.map((r) => ({
+        id: r.id,
+        alumnoId: r.alumno_id,
+        nombre: r.nombre,
+        apellido: r.apellido,
+        dni: r.dni,
+        telefono: r.telefono || '',
+        senaPagada: !!r.sena_pagada,
+        anotadoPor: r.anotado_por,
+        createdAt: r.created_at?.toISOString?.() ?? r.created_at,
+      })),
+      faltan: faltan.map((a) => ({
+        id: a.id,
+        nombre: a.nombre,
+        apellido: a.apellido,
+        dni: a.dni,
+        telefono: a.telefono || '',
+      })),
+      contadores: {
+        anotados: anotados.length,
+        senaPagada: anotados.filter((r) => r.sena_pagada).length,
+        faltan: faltan.length,
+      },
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.patch('/api/evento-cierre', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    if (!(await esSucursalSavia(db, sid))) {
+      return res.status(404).json({ error: 'Evento no disponible en esta sede.' });
+    }
+    const senaLink = String(req.body?.senaLink ?? '').trim();
+    await db.query(
+      `INSERT INTO evento_ajustes (sucursal_id, evento_id, sena_link)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (sucursal_id, evento_id) DO UPDATE SET sena_link = EXCLUDED.sena_link`,
+      [sid, EVENTO_CIERRE.id, senaLink || null]
+    );
+    res.json({ ok: true, senaLink });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/evento-cierre/inscribir', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    if (!(await esSucursalSavia(db, sid))) {
+      return res.status(404).json({ error: 'Evento no disponible en esta sede.' });
+    }
+    const alumnoId = String(req.body?.alumnoId || '').trim();
+    if (!alumnoId) return res.status(400).json({ error: 'Falta el alumno.' });
+    const { rows: al } = await db.query(
+      'SELECT id FROM alumnos WHERE id = $1 AND sucursal_id = $2 AND activo IS DISTINCT FROM false',
+      [alumnoId, sid]
+    );
+    if (!al.length) return res.status(404).json({ error: 'Alumno no encontrado.' });
+    const senaPagada = req.body?.senaPagada === true;
+    const id = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO evento_inscripciones (id, sucursal_id, evento_id, alumno_id, sena_pagada, anotado_por)
+       VALUES ($1, $2, $3, $4, $5, 'estudio')
+       ON CONFLICT (sucursal_id, evento_id, alumno_id)
+       DO UPDATE SET sena_pagada = COALESCE(evento_inscripciones.sena_pagada, EXCLUDED.sena_pagada)`,
+      [id, sid, EVENTO_CIERRE.id, alumnoId, senaPagada]
+    );
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.patch('/api/evento-cierre/inscripciones/:id', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    const id = String(req.params.id || '').trim();
+    if (typeof req.body?.senaPagada !== 'boolean') {
+      return res.status(400).json({ error: 'Indicá si pagó la seña.' });
+    }
+    const { rowCount } = await db.query(
+      `UPDATE evento_inscripciones
+          SET sena_pagada = $1
+        WHERE id = $2 AND sucursal_id = $3 AND evento_id = $4`,
+      [req.body.senaPagada, id, sid, EVENTO_CIERRE.id]
+    );
+    if (!rowCount) return res.status(404).json({ error: 'Inscripción no encontrada.' });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/evento-cierre/inscripciones/:id', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    const id = String(req.params.id || '').trim();
+    const { rowCount } = await db.query(
+      `DELETE FROM evento_inscripciones
+        WHERE id = $1 AND sucursal_id = $2 AND evento_id = $3`,
+      [id, sid, EVENTO_CIERRE.id]
+    );
+    if (!rowCount) return res.status(404).json({ error: 'Inscripción no encontrada.' });
+    res.json({ ok: true });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });

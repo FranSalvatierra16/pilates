@@ -19,6 +19,7 @@ import {
   Bell,
   HeartPulse,
   ListChecks,
+  Waves,
 } from 'lucide-react';
 import type { NotificacionItem } from '../pages/Notificaciones';
 
@@ -165,6 +166,9 @@ const Layout = ({ children }: LayoutProps) => {
       { path: '/profesores', label: 'Profesores', icon: GraduationCap },
       { path: '/actividades', label: 'Actividades', icon: Activity },
     ];
+    if (esSavia) {
+      base.push({ path: '/evento-cierre', label: 'Evento', icon: Waves });
+    }
     base.push(
       { path: '/acceso', label: 'Acceso', icon: DoorOpen },
       { path: '/pagos', label: 'Pagos', icon: CreditCard },
@@ -173,7 +177,7 @@ const Layout = ({ children }: LayoutProps) => {
       { path: '/notificaciones', label: 'Notif.', icon: Bell }
     );
     return base;
-  }, []);
+  }, [esSavia]);
 
   return (
     <div className="min-h-screen min-h-dvh flex flex-col">

@@ -95,6 +95,7 @@ import Calendario from './pages/Calendario';
 import Alumnos from './pages/Alumnos';
 import FichasSalud from './pages/FichasSalud';
 import Hoy from './pages/Hoy';
+import EventoCierre from './pages/EventoCierre';
 import Profesores from './pages/Profesores';
 import HorasProfes from './pages/HorasProfes';
 import Actividades from './pages/Actividades';
@@ -326,6 +327,16 @@ function App() {
               <ProtectedSucursalRoute>
                 <Layout>
                   <Hoy />
+                </Layout>
+              </ProtectedSucursalRoute>
+            }
+          />
+          <Route
+            path="/evento-cierre"
+            element={
+              <ProtectedSucursalRoute>
+                <Layout>
+                  <EventoCierre />
                 </Layout>
               </ProtectedSucursalRoute>
             }

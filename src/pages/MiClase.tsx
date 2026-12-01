@@ -726,6 +726,98 @@ const MiClase = () => {
     }
   };
 
+  const confirmarPagoYAnotarseEvento = async () => {
+    if (!eventoCierre) return;
+    if (!eventoCierre.senaLink) {
+      toast.error('Todavía no está el link de pago. Escribile al estudio.');
+      return;
+    }
+    const ok = await toast.confirm(
+      `El costo del evento es $${eventoCierre.senaMonto.toLocaleString('es-AR')}. Tenés que pagar antes de anotarte. ¿Ya pagaste?`,
+      {
+        title: 'Pagar antes de anotarte',
+        confirmText: 'Ya pagué, anotarme',
+        cancelText: 'Ir a pagar',
+        tone: 'primary',
+      }
+    );
+    if (!ok) {
+      window.open(eventoCierre.senaLink, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    await anotarseEventoCierre();
+  };
+
+  const bloqueAccionesEvento = eventoCierre ? (
+    <>
+      <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">Costo del evento</p>
+        <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
+          ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+        </p>
+        <p className="mt-1 text-xs text-savia-muted">
+          {eventoCierre.anotado
+            ? 'El estudio confirma el pago cuando lo ve en Mercado Pago.'
+            : 'Pagá primero con Mercado Pago. Recién después te podés anotar.'}
+        </p>
+      </div>
+
+      {!eventoCierre.anotado ? (
+        <div className="space-y-3">
+          {eventoCierre.senaLink ? (
+            <a
+              href={eventoCierre.senaLink}
+              target="_blank"
+              rel="noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Pagar ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+            </a>
+          ) : (
+            <p className="text-xs text-center text-savia-muted">
+              El link de pago lo carga el estudio. Si no lo ves, escribinos por WhatsApp.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void confirmarPagoYAnotarseEvento()}
+            disabled={anotandoEvento || !eventoCierre.senaLink}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-savia-sand bg-white px-5 py-3.5 text-sm font-semibold text-savia-ink touch-manipulation disabled:opacity-60"
+          >
+            {anotandoEvento ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
+            {anotandoEvento ? 'Anotándote…' : 'Ya pagué · Anotarme'}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div
+            className={`rounded-2xl px-4 py-3 text-sm font-medium ${
+              eventoCierre.senaPagada
+                ? 'bg-savia-oliveSoft text-savia-oliveDeep'
+                : 'bg-amber-50 text-amber-950'
+            }`}
+          >
+            {eventoCierre.senaPagada
+              ? '¡Ya estás anotada y el pago figura confirmado!'
+              : 'Ya estás anotada. El estudio todavía tiene que confirmar el pago.'}
+          </div>
+          {!eventoCierre.senaPagada && eventoCierre.senaLink ? (
+            <a
+              href={eventoCierre.senaLink}
+              target="_blank"
+              rel="noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-olive px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Pagar ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+            </a>
+          ) : null}
+        </div>
+      )}
+    </>
+  ) : null;
+
   const guardarFicha = async () => {
     if (!portalAuth || !data) return;
     setGuardandoFicha(true);
@@ -1543,8 +1635,8 @@ const MiClase = () => {
                         >
                           {eventoCierre.anotado
                             ? eventoCierre.senaPagada
-                              ? 'Anotada · Seña ok'
-                              : 'Anotada · Seña pendiente'
+                              ? 'Anotada · Pago ok'
+                              : 'Anotada · Pago pendiente'
                             : 'Cupos abiertos'}
                         </p>
                       </div>
@@ -1603,60 +1695,7 @@ const MiClase = () => {
                     {eventoCierre.eslogan}
                   </div>
 
-                  <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">Seña</p>
-                    <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
-                      ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-                    </p>
-                    <p className="mt-1 text-xs text-savia-muted">
-                      Pagala con el link de Mercado Pago. Después el estudio la confirma en la lista.
-                    </p>
-                  </div>
-
-                  {!eventoCierre.anotado ? (
-                    <button
-                      type="button"
-                      onClick={() => void anotarseEventoCierre()}
-                      disabled={anotandoEvento}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation disabled:opacity-60"
-                    >
-                      {anotandoEvento ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Waves className="w-4 h-4" />
-                      )}
-                      {anotandoEvento ? 'Anotándote…' : 'Quiero anotarme'}
-                    </button>
-                  ) : (
-                    <div className="space-y-3">
-                      <div
-                        className={`rounded-2xl px-4 py-3 text-sm font-medium ${
-                          eventoCierre.senaPagada
-                            ? 'bg-savia-oliveSoft text-savia-oliveDeep'
-                            : 'bg-amber-50 text-amber-950'
-                        }`}
-                      >
-                        {eventoCierre.senaPagada
-                          ? '¡Ya estás anotada y la seña figura pagada!'
-                          : 'Ya estás anotada. Falta confirmar la seña.'}
-                      </div>
-                      {eventoCierre.senaLink ? (
-                        <a
-                          href={eventoCierre.senaLink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-olive px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                          Pagar seña ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-                        </a>
-                      ) : (
-                        <p className="text-xs text-center text-savia-muted">
-                          El link de pago lo carga el estudio. Si no lo ves, escribinos por WhatsApp.
-                        </p>
-                      )}
-                    </div>
-                  )}
+                  {bloqueAccionesEvento}
                 </div>
               </article>
             </>
@@ -2361,48 +2400,7 @@ const MiClase = () => {
               <div className="rounded-2xl bg-savia-creamDeep/70 px-4 py-3 text-center text-sm text-savia-ink">
                 {eventoCierre.eslogan}
               </div>
-              <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">Seña</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
-                  ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-                </p>
-              </div>
-              {!eventoCierre.anotado ? (
-                <button
-                  type="button"
-                  onClick={() => void anotarseEventoCierre()}
-                  disabled={anotandoEvento}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation disabled:opacity-60"
-                >
-                  {anotandoEvento ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
-                  {anotandoEvento ? 'Anotándote…' : 'Quiero anotarme'}
-                </button>
-              ) : (
-                <div className="space-y-3">
-                  <div
-                    className={`rounded-2xl px-4 py-3 text-sm font-medium ${
-                      eventoCierre.senaPagada
-                        ? 'bg-savia-oliveSoft text-savia-oliveDeep'
-                        : 'bg-amber-50 text-amber-950'
-                    }`}
-                  >
-                    {eventoCierre.senaPagada
-                      ? '¡Ya estás anotada y la seña figura pagada!'
-                      : 'Ya estás anotada. Falta confirmar la seña.'}
-                  </div>
-                  {eventoCierre.senaLink ? (
-                    <a
-                      href={eventoCierre.senaLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-olive px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      Pagar seña ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-                    </a>
-                  ) : null}
-                </div>
-              )}
+              {bloqueAccionesEvento}
             </div>
           </article>
         </div>
@@ -2447,8 +2445,8 @@ const MiClase = () => {
                 >
                   {eventoCierre.anotado
                     ? eventoCierre.senaPagada
-                      ? 'Anotada · Seña ok'
-                      : 'Anotada · Seña pendiente'
+                      ? 'Anotada · Pago ok'
+                      : 'Anotada · Pago pendiente'
                     : 'Cupos abiertos'}
                 </p>
               </div>

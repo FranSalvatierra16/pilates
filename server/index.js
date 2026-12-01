@@ -4863,7 +4863,7 @@ app.patch('/api/evento-cierre/inscripciones/:id', async (req, res) => {
     if (!sid) return res.status(401).json({ error: 'No autorizado' });
     const id = String(req.params.id || '').trim();
     if (typeof req.body?.senaPagada !== 'boolean') {
-      return res.status(400).json({ error: 'Indicá si pagó la seña.' });
+      return res.status(400).json({ error: 'Indicá si pagó el evento.' });
     }
     const { rowCount } = await db.query(
       `UPDATE evento_inscripciones

@@ -142,7 +142,7 @@ export default function EventoCierre() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'No se pudo guardar el link.');
-      toast.success('Link de seña guardado.');
+      toast.success('Link de pago guardado.');
       setEvento((prev) => (prev ? { ...prev, senaLink: senaLinkEdit.trim() } : prev));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'No se pudo guardar.');
@@ -168,7 +168,7 @@ export default function EventoCierre() {
     } catch (e) {
       setAnotados((prev) => prev.map((a) => (a.id === item.id ? { ...a, senaPagada: item.senaPagada } : a)));
       setContadores((c) => ({ ...c, senaPagada: c.senaPagada + (next ? -1 : 1) }));
-      toast.error(e instanceof Error ? e.message : 'No se pudo actualizar la seña.');
+      toast.error(e instanceof Error ? e.message : 'No se pudo actualizar el pago.');
     }
   };
 
@@ -222,9 +222,9 @@ export default function EventoCierre() {
       `Te invitamos a la clase de cierre de fin de año en la playa 🌊\n` +
       `${evento?.fechaLabel || 'Sábado 12/12'} · ${evento?.hora || '08:00'} hs · ${evento?.lugar || 'Playa Varese'}\n` +
       `Pilates Mat + desayuno compartido.\n\n` +
-      `La seña es $${(evento?.senaMonto || 5000).toLocaleString('es-AR')}` +
+      `El costo del evento es $${(evento?.senaMonto || 5000).toLocaleString('es-AR')}. Pagá primero y después anótate desde Tu clase` +
       (link ? `:\n${link}\n\n` : '.\n\n') +
-      `Cuando puedas, anótate desde Tu clase en el celular. ¡Te esperamos!`
+      `¡Te esperamos!`
     );
   };
 
@@ -256,7 +256,7 @@ export default function EventoCierre() {
         <h1 className="page-title">Evento playa</h1>
       </div>
       <p className="text-sm text-savia-muted mb-5">
-        Lista de anotados, seña y quienes faltan para avisar por WhatsApp.
+        Lista de anotados, pagos y quienes faltan para avisar por WhatsApp.
       </p>
 
       {evento.pruebaAlumno && (
@@ -296,7 +296,7 @@ export default function EventoCierre() {
       <div className="grid grid-cols-3 gap-3 mb-5">
         {[
           { label: 'Anotados', value: contadores.anotados },
-          { label: 'Seña ok', value: contadores.senaPagada },
+          { label: 'Pagaron', value: contadores.senaPagada },
           { label: 'Faltan', value: contadores.faltan },
         ].map((c) => (
           <div key={c.label} className="card text-center py-3">
@@ -307,10 +307,10 @@ export default function EventoCierre() {
       </div>
 
       <div className="card mb-5 space-y-3">
-        <h2 className="text-sm font-semibold text-savia-ink">Link de seña (Mercado Pago)</h2>
+        <h2 className="text-sm font-semibold text-savia-ink">Link de pago (Mercado Pago)</h2>
         <p className="text-xs text-savia-muted">
-          Pegá el link de pago de ${evento.senaMonto.toLocaleString('es-AR')} (el que no te cobra comisión).
-          Los alumnos lo ven al anotarse.
+          Pegá el link del costo del evento (${evento.senaMonto.toLocaleString('es-AR')}, el que no te cobra comisión).
+          Las alumnas tienen que pagar antes de anotarse.
         </p>
         <input
           type="url"
@@ -375,7 +375,7 @@ export default function EventoCierre() {
               onChange={(e) => setAgregarSena(e.target.checked)}
               className="rounded border-savia-sand"
             />
-            Ya pagó la seña
+            Ya pagó
           </label>
           <ul className="space-y-2 max-h-60 overflow-y-auto">
             {candidatosAgregar.length === 0 ? (
@@ -439,7 +439,7 @@ export default function EventoCierre() {
                     }`}
                   >
                     {a.senaPagada ? <Check className="w-3.5 h-3.5" /> : null}
-                    {a.senaPagada ? 'Seña pagada' : 'Seña pendiente'}
+                    {a.senaPagada ? 'Pagó' : 'Pago pendiente'}
                   </button>
                   <button
                     type="button"

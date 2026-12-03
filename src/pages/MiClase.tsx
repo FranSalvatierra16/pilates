@@ -424,8 +424,13 @@ const MiClase = () => {
     setError('');
     try {
       const base = getBase();
+      const dniNorm = String(dni || '').replace(/\D/g, '');
+      if (dniNorm.length < 6) {
+        setError('Ingresá tu DNI');
+        return;
+      }
       const sid = sucursalIdElegida?.trim() || sucursalIdFromUrl.trim();
-      let url = `${base}/api/alumno-portal?dni=${encodeURIComponent(dni.trim())}`;
+      let url = `${base}/api/alumno-portal?dni=${encodeURIComponent(dniNorm)}`;
       if (sid) url += `&sucursalId=${encodeURIComponent(sid)}`;
       if (modoFromUrl === 'recuperar') {
         url += '&modo=recuperar';
@@ -443,7 +448,7 @@ const MiClase = () => {
         return;
       }
       setData(json);
-      setPortalAuth({ type: 'dni', dni: dni.trim(), sucursalId: json.sucursalId || sid || '' });
+      setPortalAuth({ type: 'dni', dni: dniNorm, sucursalId: json.sucursalId || sid || '' });
       setSucursales([]);
     } catch (e) {
       setError('No se pudo cargar. Revisá tu conexión.');

@@ -3926,20 +3926,33 @@ async function resolveAlumnoPortal(db, { token, dni, sucursalId }) {
     if (rows.length === 0) return { error: 404, message: 'Link inválido o expirado' };
     return { alumno: rows[0], sucursalId: rows[0].sucursal_id };
   }
-  const dniTrim = (dni || '').toString().trim();
-  if (!dniTrim) return { error: 400, message: 'Ingresá tu DNI' };
-  if (sucursalId && sucursalId.trim()) {
-    const { rows } = await db.query(
-      'SELECT id, nombre, apellido, dni, telefono, fecha_nacimiento, sucursal_id, actividad_id, clases_para_recuperar, fecha_vencimiento_cuota, ficha_salud, ficha_salud_en FROM alumnos WHERE dni = $1 AND sucursal_id = $2 AND activo IS DISTINCT FROM false',
-      [dniTrim, sucursalId.trim()]
-    );
-    if (rows.length === 0) return { error: 404, message: 'No encontramos un alumno con ese DNI en esta sede' };
-    return { alumno: rows[0], sucursalId: rows[0].sucursal_id };
+  const dniNorm = normalizarDni(dni);
+  if (!dniNorm || dniNorm.length < 6) return { error: 400, message: 'Ingresá tu DNI' };
+
+  const selectAlumno = `SELECT id, nombre, apellido, dni, telefono, fecha_nacimiento, sucursal_id, actividad_id, clases_para_recuperar, fecha_vencimiento_cuota, ficha_salud, ficha_salud_en
+     FROM alumnos
+    WHERE regexp_replace(COALESCE(dni, ''), '[^0-9]', '', 'g') = $1
+      AND activo IS DISTINCT FROM false`;
+
+  const sid = (sucursalId || '').toString().trim();
+  if (sid) {
+    const { rows } = await db.query(`${selectAlumno} AND sucursal_id = $2 LIMIT 1`, [dniNorm, sid]);
+    if (rows.length > 0) return { alumno: rows[0], sucursalId: rows[0].sucursal_id };
+
+    // Link viejo / PWA con otra sede: si el DNI existe en una sola sede, lo dejamos entrar ahí.
+    const { rows: otras } = await db.query(`${selectAlumno}`, [dniNorm]);
+    if (otras.length === 1) return { alumno: otras[0], sucursalId: otras[0].sucursal_id };
+    if (otras.length > 1) {
+      const { rows: sucursales } = await db.query(
+        'SELECT s.id, s.nombre_lugar FROM sucursales s WHERE s.id = ANY($1)',
+        [otras.map((r) => r.sucursal_id)]
+      );
+      return { error: 400, sucursales, message: 'Hay varias sedes con ese DNI. Elegí tu sede.' };
+    }
+    return { error: 404, message: 'No encontramos un alumno con ese DNI en esta sede' };
   }
-  const { rows } = await db.query(
-    'SELECT id, nombre, apellido, dni, telefono, fecha_nacimiento, sucursal_id, actividad_id, clases_para_recuperar, fecha_vencimiento_cuota, ficha_salud, ficha_salud_en FROM alumnos WHERE dni = $1 AND activo IS DISTINCT FROM false',
-    [dniTrim]
-  );
+
+  const { rows } = await db.query(`${selectAlumno}`, [dniNorm]);
   if (rows.length === 0) return { error: 404, message: 'No encontramos un alumno con ese DNI' };
   if (rows.length === 1) return { alumno: rows[0], sucursalId: rows[0].sucursal_id };
   const { rows: sucursales } = await db.query(

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Calendar, UserPlus, UserMinus, Loader2, History, Sparkles, LogOut, ArrowLeft, RefreshCw, CheckCircle2, User, Lock, HeartPulse, ChevronRight, Waves, MapPin, Clock, ExternalLink } from 'lucide-react';
+import { Calendar, UserPlus, UserMinus, Loader2, History, Sparkles, LogOut, ArrowLeft, RefreshCw, CheckCircle2, User, Lock, HeartPulse, ChevronRight, Waves, MapPin, Clock } from 'lucide-react';
 import EventoCountdown, { eventoInscripcionesAbiertasCliente } from '../components/EventoCountdown';
+import EventoPagoTransferencia from '../components/EventoPagoTransferencia';
 import { DIAS_SEMANA } from '../types';
 import { formatDate, getFechaFromSemanaYDia, getSemanaActual, getRangoSemana, hoyISO, isCuotaPorVencer, isCuotaVenceHoy, isCuotaVencida } from '../utils/date';
 import { useToast } from '../components/ToastProvider';
@@ -310,6 +311,9 @@ const MiClase = () => {
     lugar: string;
     senaMonto: number;
     senaLink: string;
+    pagoAlias?: string;
+    pagoCvu?: string;
+    pagoNombre?: string;
     imagenUrl: string;
     cierreInscripcionesAt?: string;
     cierreInscripcionesLabel?: string;
@@ -748,23 +752,17 @@ const MiClase = () => {
       );
       return;
     }
-    if (!eventoCierre.senaLink) {
-      toast.error('Todavía no está el link de pago. Escribile al estudio.');
-      return;
-    }
+    const alias = eventoCierre.pagoAlias || 'savia.evento';
     const ok = await toast.confirm(
-      `El costo del evento es $${eventoCierre.senaMonto.toLocaleString('es-AR')}. Tenés que pagar antes de anotarte. ¿Ya pagaste?`,
+      `Transferí $${eventoCierre.senaMonto.toLocaleString('es-AR')} al alias ${alias} a nombre de ${eventoCierre.pagoNombre || 'Lucila Ailen Spada'}. ¿Ya transferiste?`,
       {
         title: 'Pagar antes de anotarte',
-        confirmText: 'Ya pagué, anotarme',
-        cancelText: 'Ir a pagar',
+        confirmText: 'Ya transferí, anotarme',
+        cancelText: 'Todavía no',
         tone: 'primary',
       }
     );
-    if (!ok) {
-      window.open(eventoCierre.senaLink, '_blank', 'noopener,noreferrer');
-      return;
-    }
+    if (!ok) return;
     await anotarseEventoCierre();
   };
 
@@ -784,46 +782,24 @@ const MiClase = () => {
         />
       ) : null}
 
-      <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">Costo del evento</p>
-        <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
-          ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-        </p>
-        <p className="mt-1 text-xs text-savia-muted">
-          {eventoCierre.anotado
-            ? 'El estudio confirma el pago cuando lo ve en Mercado Pago.'
-            : 'Pagá primero con Mercado Pago. Recién después te podés anotar.'}
-        </p>
-      </div>
+      <EventoPagoTransferencia
+        monto={eventoCierre.senaMonto}
+        alias={eventoCierre.pagoAlias}
+        nombre={eventoCierre.pagoNombre}
+        cvu={eventoCierre.pagoCvu}
+      />
 
       {!eventoCierre.anotado ? (
         eventoAbierto ? (
-          <div className="space-y-3">
-            {eventoCierre.senaLink ? (
-              <a
-                href={eventoCierre.senaLink}
-                target="_blank"
-                rel="noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
-              >
-                <ExternalLink className="w-4 h-4" />
-                Pagar ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-              </a>
-            ) : (
-              <p className="text-xs text-center text-savia-muted">
-                El link de pago lo carga el estudio. Si no lo ves, escribinos por WhatsApp.
-              </p>
-            )}
-            <button
-              type="button"
-              onClick={() => void confirmarPagoYAnotarseEvento()}
-              disabled={anotandoEvento || !eventoCierre.senaLink}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-savia-sand bg-white px-5 py-3.5 text-sm font-semibold text-savia-ink touch-manipulation disabled:opacity-60"
-            >
-              {anotandoEvento ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
-              {anotandoEvento ? 'Anotándote…' : 'Ya pagué · Anotarme'}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void confirmarPagoYAnotarseEvento()}
+            disabled={anotandoEvento}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation disabled:opacity-60"
+          >
+            {anotandoEvento ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
+            {anotandoEvento ? 'Anotándote…' : 'Ya transferí · Anotarme'}
+          </button>
         ) : (
           <div className="rounded-2xl px-4 py-3 text-sm font-medium bg-amber-50 text-amber-950">
             Ya no se puede anotar. El cupo online cerró el{' '}
@@ -841,18 +817,15 @@ const MiClase = () => {
           >
             {eventoCierre.senaPagada
               ? '¡Ya estás anotada y el pago figura confirmado!'
-              : 'Ya estás anotada. El estudio todavía tiene que confirmar el pago.'}
+              : 'Ya estás anotada. El estudio todavía tiene que confirmar la transferencia.'}
           </div>
-          {!eventoCierre.senaPagada && eventoCierre.senaLink ? (
-            <a
-              href={eventoCierre.senaLink}
-              target="_blank"
-              rel="noreferrer"
-              className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-olive px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
-            >
-              <ExternalLink className="w-4 h-4" />
-              Pagar ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-            </a>
+          {!eventoCierre.senaPagada ? (
+            <EventoPagoTransferencia
+              monto={eventoCierre.senaMonto}
+              alias={eventoCierre.pagoAlias}
+              nombre={eventoCierre.pagoNombre}
+              cvu={eventoCierre.pagoCvu}
+            />
           ) : null}
         </div>
       )}

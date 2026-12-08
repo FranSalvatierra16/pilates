@@ -486,20 +486,11 @@ async function migrateEventoCierre(db) {
     await db.query(
       'CREATE INDEX IF NOT EXISTS idx_evento_invitados_sucursal_evento ON evento_invitados(sucursal_id, evento_id)'
     );
-    // Asegura el link de pago vigente ($6000) en todas las sedes Savia.
-    if (EVENTO_CIERRE.senaLinkDefault) {
-      const { rows: savias } = await db.query(
-        `SELECT id FROM sucursales WHERE nombre_lugar ILIKE '%savia%'`
-      );
-      for (const s of savias) {
-        await db.query(
-          `INSERT INTO evento_ajustes (sucursal_id, evento_id, sena_link)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (sucursal_id, evento_id) DO UPDATE SET sena_link = EXCLUDED.sena_link`,
-          [s.id, EVENTO_CIERRE.id, EVENTO_CIERRE.senaLinkDefault]
-        );
-      }
-    }
+    // Sin link de Mercado Pago: se paga por transferencia (alias).
+    await db.query(
+      `UPDATE evento_ajustes SET sena_link = NULL WHERE evento_id = $1`,
+      ['savia-cierre-2026']
+    );
   } catch (e) {
     console.warn('Migración evento cierre:', e.message);
   }
@@ -518,13 +509,15 @@ const EVENTO_CIERRE = {
   lugar: 'Playa Varese',
   senaMonto: 6000,
   imagenUrl: '/evento-cierre-2026.jpg',
-  /** Link de Mercado Pago del costo del evento (sin comisión). */
-  senaLinkDefault: 'https://mpago.la/1jwmCpJ',
+  /** Transferencia (sin comisión de link de pago). */
+  pagoAlias: 'savia.evento',
+  pagoCvu: '0000003100087405537283',
+  pagoNombre: 'Lucila Ailen Spada',
   /** Cierre de inscripciones (hora Argentina). */
   cierreInscripcionesAt: '2026-12-11T12:00:00-03:00',
   cierreInscripcionesLabel: 'Viernes 11/12 a las 12:00',
-  /** Mientras probás: solo este DNI ve el evento en la app del alumno. Sacá el DNI (array vacío) para abrirlo a todos. */
-  visibleSoloDnis: ['43740931'],
+  /** Vacío = visible para todos los alumnos de Savia. */
+  visibleSoloDnis: [],
 };
 
 function normalizarDniEvento(dni) {
@@ -552,20 +545,12 @@ async function esSucursalSavia(db, sucursalId) {
   return /savia/i.test(rows[0]?.nombre_lugar || '');
 }
 
-async function senaLinkEvento(db, sucursalId) {
-  // Link fijo del evento ($6000). Si hay override en env, manda eso.
-  const fromEnv = String(process.env.EVENTO_CIERRE_MP_LINK || '').trim();
-  if (fromEnv) return fromEnv;
-  const fixed = String(EVENTO_CIERRE.senaLinkDefault || '').trim();
-  if (fixed) return fixed;
-  const { rows } = await db.query(
-    'SELECT sena_link FROM evento_ajustes WHERE sucursal_id = $1 AND evento_id = $2',
-    [sucursalId, EVENTO_CIERRE.id]
-  );
-  return (rows[0]?.sena_link || '').trim();
+async function senaLinkEvento(_db, _sucursalId) {
+  // Ya no usamos link de Mercado Pago (comisión). Queda por transferencia.
+  return '';
 }
 
-function payloadEventoPublico(senaLink, inscripcion) {
+function payloadEventoPublico(_senaLink, inscripcion) {
   const abiertas = eventoInscripcionesAbiertas();
   return {
     id: EVENTO_CIERRE.id,
@@ -578,7 +563,10 @@ function payloadEventoPublico(senaLink, inscripcion) {
     hora: EVENTO_CIERRE.hora,
     lugar: EVENTO_CIERRE.lugar,
     senaMonto: EVENTO_CIERRE.senaMonto,
-    senaLink: senaLink || '',
+    senaLink: '',
+    pagoAlias: EVENTO_CIERRE.pagoAlias,
+    pagoCvu: EVENTO_CIERRE.pagoCvu,
+    pagoNombre: EVENTO_CIERRE.pagoNombre,
     imagenUrl: EVENTO_CIERRE.imagenUrl,
     cierreInscripcionesAt: EVENTO_CIERRE.cierreInscripcionesAt,
     cierreInscripcionesLabel: EVENTO_CIERRE.cierreInscripcionesLabel,

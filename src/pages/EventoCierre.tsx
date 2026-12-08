@@ -15,6 +15,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../components/ToastProvider';
 import EventoCountdown from '../components/EventoCountdown';
+import EventoPagoTransferencia from '../components/EventoPagoTransferencia';
 import { urlWhatsApp } from '../utils/whatsapp';
 
 const getApiBase = () => (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
@@ -31,6 +32,9 @@ type EventoInfo = {
   lugar: string;
   senaMonto: number;
   senaLink: string;
+  pagoAlias?: string;
+  pagoCvu?: string;
+  pagoNombre?: string;
   imagenUrl: string;
   cierreInscripcionesAt?: string;
   cierreInscripcionesLabel?: string;
@@ -92,8 +96,6 @@ export default function EventoCierre() {
   });
   const [tab, setTab] = useState<Tab>('alumnos');
   const [busqueda, setBusqueda] = useState('');
-  const [senaLinkEdit, setSenaLinkEdit] = useState('');
-  const [guardandoLink, setGuardandoLink] = useState(false);
   const [agregarAbierto, setAgregarAbierto] = useState(false);
   const [agregarBusqueda, setAgregarBusqueda] = useState('');
   const [agregarSena, setAgregarSena] = useState(false);
@@ -135,7 +137,6 @@ export default function EventoCierre() {
           faltan: 0,
         }
       );
-      setSenaLinkEdit(json.evento?.senaLink || '');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo cargar el evento.');
       setEvento(null);
@@ -187,25 +188,6 @@ export default function EventoCierre() {
       toast.success('Link de invitados copiado.');
     } catch {
       toast.error('No se pudo copiar. Copialo a mano del cuadro.');
-    }
-  };
-
-  const guardarLink = async () => {
-    setGuardandoLink(true);
-    try {
-      const res = await fetch(`${getApiBase()}/api/evento-cierre`, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ senaLink: senaLinkEdit.trim() }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'No se pudo guardar el link.');
-      toast.success('Link de pago guardado.');
-      setEvento((prev) => (prev ? { ...prev, senaLink: senaLinkEdit.trim() } : prev));
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'No se pudo guardar.');
-    } finally {
-      setGuardandoLink(false);
     }
   };
 
@@ -333,14 +315,17 @@ export default function EventoCierre() {
   const mensajeInvitar = (persona: { nombre: string; apellido: string }) => {
     const nombre = [persona.nombre, persona.apellido].filter(Boolean).join(' ') || 'Hola';
     const marca = (sucursalNombre || 'Savia').trim();
-    const link = (evento?.senaLink || '').trim();
+    const alias = evento?.pagoAlias || 'savia.evento';
+    const titular = evento?.pagoNombre || 'Lucila Ailen Spada';
     return (
       `Hola ${nombre}! Te escribimos de ${marca}.\n\n` +
       `Te invitamos a la clase de cierre de fin de año en la playa 🌊\n` +
       `${evento?.fechaLabel || 'Sábado 12/12'} · ${evento?.hora || '08:00'} hs · ${evento?.lugar || 'Playa Varese'}\n` +
       `Pilates Mat + desayuno compartido.\n\n` +
-      `El costo del evento es $${(evento?.senaMonto || 6000).toLocaleString('es-AR')}. Pagá primero y después anótate desde Tu clase` +
-      (link ? `:\n${link}\n\n` : '.\n\n') +
+      `El costo es $${(evento?.senaMonto || 6000).toLocaleString('es-AR')}. Transferí a:\n` +
+      `Alias: ${alias}\n` +
+      `Nombre: ${titular}\n\n` +
+      `Después anótate desde Tu clase.\n` +
       `Podés anotarte hasta el ${evento?.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.\n\n` +
       `¡Te esperamos!`
     );
@@ -376,14 +361,6 @@ export default function EventoCierre() {
       <p className="text-sm text-savia-muted mb-5">
         Lista de alumnos, invitados de afuera, pagos y quienes faltan.
       </p>
-
-      {evento.pruebaAlumno && (
-        <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          Todavía en prueba: en la app del alumno solo lo ve el DNI{' '}
-          <strong>{(evento.visibleSoloDnis || []).join(', ') || '—'}</strong>. El link de invitados
-          externos sí funciona para cualquiera.
-        </div>
-      )}
 
       <section className="card overflow-hidden mb-5 p-0">
         <div className="relative">
@@ -450,26 +427,13 @@ export default function EventoCierre() {
         </button>
       </div>
 
-      <div className="card mb-5 space-y-3">
-        <h2 className="text-sm font-semibold text-savia-ink">Link de pago (Mercado Pago)</h2>
-        <p className="text-xs text-savia-muted">
-          Pegá el link del costo del evento (${evento.senaMonto.toLocaleString('es-AR')}, el que no te cobra comisión).
-        </p>
-        <input
-          type="url"
-          value={senaLinkEdit}
-          onChange={(e) => setSenaLinkEdit(e.target.value)}
-          placeholder="https://mpago.la/…"
-          className="input-field"
+      <div className="mb-5">
+        <EventoPagoTransferencia
+          monto={evento.senaMonto}
+          alias={evento.pagoAlias}
+          nombre={evento.pagoNombre}
+          cvu={evento.pagoCvu}
         />
-        <button
-          type="button"
-          onClick={() => void guardarLink()}
-          disabled={guardandoLink}
-          className="btn-primary disabled:opacity-50"
-        >
-          {guardandoLink ? 'Guardando…' : 'Guardar link'}
-        </button>
       </div>
 
       <div className="flex flex-wrap gap-2 mb-4">

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Calendar, Clock, ExternalLink, Loader2, MapPin, Waves } from 'lucide-react';
+import { Calendar, Clock, Loader2, MapPin, Waves } from 'lucide-react';
 import EventoCountdown, { eventoInscripcionesAbiertasCliente } from '../components/EventoCountdown';
+import EventoPagoTransferencia from '../components/EventoPagoTransferencia';
 
 const getBase = () => (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 
@@ -15,6 +16,9 @@ type EventoPublico = {
   lugar: string;
   senaMonto: number;
   senaLink: string;
+  pagoAlias?: string;
+  pagoCvu?: string;
+  pagoNombre?: string;
   imagenUrl: string;
   cierreInscripcionesAt?: string;
   cierreInscripcionesLabel?: string;
@@ -170,38 +174,26 @@ export default function EventoInvitar() {
               />
             ) : null}
 
-            <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">
-                Costo del evento
-              </p>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
-                ${evento.senaMonto.toLocaleString('es-AR')}
-              </p>
-              <p className="mt-1 text-xs text-savia-muted">
-                Pagá primero con Mercado Pago. Después completá tus datos para anotarte.
-              </p>
-            </div>
+            <EventoPagoTransferencia
+              monto={evento.senaMonto}
+              alias={evento.pagoAlias}
+              nombre={evento.pagoNombre}
+              cvu={evento.pagoCvu}
+            />
 
             {listo ? (
               <div className="space-y-3">
                 <div className="rounded-2xl bg-savia-oliveSoft px-4 py-3 text-sm font-medium text-savia-oliveDeep">
                   ¡Listo! Ya estás anotada al evento.
                 </div>
-                {evento.senaLink ? (
-                  <a
-                    href={evento.senaLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    Pagar ${evento.senaMonto.toLocaleString('es-AR')}
-                  </a>
-                ) : (
-                  <p className="text-xs text-center text-savia-muted">
-                    El estudio te va a pasar el link de pago.
-                  </p>
-                )}
+                {!evento.senaPagada ? (
+                  <EventoPagoTransferencia
+                    monto={evento.senaMonto}
+                    alias={evento.pagoAlias}
+                    nombre={evento.pagoNombre}
+                    cvu={evento.pagoCvu}
+                  />
+                ) : null}
               </div>
             ) : eventoInscripcionesAbiertasCliente(
                 evento.cierreInscripcionesAt,
@@ -244,25 +236,13 @@ export default function EventoInvitar() {
 
                 {error ? <p className="text-sm text-red-800">{error}</p> : null}
 
-                {evento.senaLink ? (
-                  <a
-                    href={evento.senaLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    Pagar ${evento.senaMonto.toLocaleString('es-AR')}
-                  </a>
-                ) : null}
-
                 <button
                   type="submit"
                   disabled={sending || form.dni.length < 6}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-savia-sand bg-white px-5 py-3.5 text-sm font-semibold text-savia-ink disabled:opacity-60"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white disabled:opacity-60"
                 >
                   {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
-                  {sending ? 'Anotándote…' : 'Ya pagué · Anotarme'}
+                  {sending ? 'Anotándote…' : 'Ya transferí · Anotarme'}
                 </button>
               </form>
             ) : (

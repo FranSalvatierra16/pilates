@@ -186,18 +186,6 @@ export default function EventoInvitar() {
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-3">
-                {evento.senaLink ? (
-                  <a
-                    href={evento.senaLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    Pagar ${evento.senaMonto.toLocaleString('es-AR')}
-                  </a>
-                ) : null}
-
                 <p className="text-sm font-semibold text-savia-ink pt-1">Datos para anotarte</p>
                 <div>
                   <label className="block text-xs font-medium text-savia-muted mb-1">Nombre</label>
@@ -233,6 +221,18 @@ export default function EventoInvitar() {
                 </div>
 
                 {error ? <p className="text-sm text-red-800">{error}</p> : null}
+
+                {evento.senaLink ? (
+                  <a
+                    href={evento.senaLink}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    Pagar ${evento.senaMonto.toLocaleString('es-AR')}
+                  </a>
+                ) : null}
 
                 <button
                   type="submit"

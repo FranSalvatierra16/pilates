@@ -89,6 +89,7 @@ export function isAlumnoAppPath(pathname?: string, search?: string): boolean {
   const params = new URLSearchParams(search ?? (typeof window !== 'undefined' ? window.location.search : ''));
   return (
     path.startsWith('/mi-clase') ||
+    path.startsWith('/evento-invitar') ||
     params.get('portal') === 'alumno' ||
     params.get('modo') === 'recuperar'
   );

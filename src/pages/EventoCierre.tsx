@@ -3,6 +3,7 @@ import {
   Calendar,
   Check,
   Clock,
+  Copy,
   Loader2,
   MapPin,
   MessageCircle,
@@ -30,6 +31,7 @@ type EventoInfo = {
   senaMonto: number;
   senaLink: string;
   imagenUrl: string;
+  invitePath?: string;
   pruebaAlumno?: boolean;
   visibleSoloDnis?: string[];
 };
@@ -46,6 +48,15 @@ type Anotado = {
   createdAt: string;
 };
 
+type Invitado = {
+  id: string;
+  nombre: string;
+  apellido: string;
+  dni: string;
+  senaPagada: boolean;
+  createdAt: string;
+};
+
 type Falta = {
   id: string;
   nombre: string;
@@ -54,19 +65,28 @@ type Falta = {
   telefono: string;
 };
 
-type Tab = 'anotados' | 'faltan';
+type Tab = 'alumnos' | 'invitados' | 'faltan';
 
 export default function EventoCierre() {
-  const { sucursalNombre, token } = useAuth();
+  const { sucursalNombre, sucursalId, token } = useAuth();
   const toast = useToast();
   const esSavia = /savia/i.test(sucursalNombre || '');
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [evento, setEvento] = useState<EventoInfo | null>(null);
   const [anotados, setAnotados] = useState<Anotado[]>([]);
+  const [invitados, setInvitados] = useState<Invitado[]>([]);
   const [faltan, setFaltan] = useState<Falta[]>([]);
-  const [contadores, setContadores] = useState({ anotados: 0, senaPagada: 0, faltan: 0 });
-  const [tab, setTab] = useState<Tab>('anotados');
+  const [contadores, setContadores] = useState({
+    anotados: 0,
+    alumnos: 0,
+    invitados: 0,
+    senaPagada: 0,
+    alumnosPagaron: 0,
+    invitadosPagaron: 0,
+    faltan: 0,
+  });
+  const [tab, setTab] = useState<Tab>('alumnos');
   const [busqueda, setBusqueda] = useState('');
   const [senaLinkEdit, setSenaLinkEdit] = useState('');
   const [guardandoLink, setGuardandoLink] = useState(false);
@@ -80,6 +100,15 @@ export default function EventoCierre() {
     return h;
   }, [token]);
 
+  const inviteUrl = useMemo(() => {
+    const path =
+      evento?.invitePath ||
+      (sucursalId ? `/evento-invitar?sucursalId=${encodeURIComponent(sucursalId)}` : '');
+    if (!path) return '';
+    if (typeof window === 'undefined') return path;
+    return `${window.location.origin}${path}`;
+  }, [evento?.invitePath, sucursalId]);
+
   const cargar = useCallback(async () => {
     setCargando(true);
     setError('');
@@ -89,8 +118,19 @@ export default function EventoCierre() {
       if (!res.ok) throw new Error(json.error || 'No se pudo cargar el evento.');
       setEvento(json.evento);
       setAnotados(json.anotados || []);
+      setInvitados(json.invitados || []);
       setFaltan(json.faltan || []);
-      setContadores(json.contadores || { anotados: 0, senaPagada: 0, faltan: 0 });
+      setContadores(
+        json.contadores || {
+          anotados: 0,
+          alumnos: 0,
+          invitados: 0,
+          senaPagada: 0,
+          alumnosPagaron: 0,
+          invitadosPagaron: 0,
+          faltan: 0,
+        }
+      );
       setSenaLinkEdit(json.evento?.senaLink || '');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo cargar el evento.');
@@ -117,6 +157,7 @@ export default function EventoCierre() {
   };
 
   const anotadosFiltrados = filtrar(anotados);
+  const invitadosFiltrados = filtrar(invitados);
   const faltanFiltrados = filtrar(faltan);
 
   const candidatosAgregar = useMemo(() => {
@@ -131,6 +172,19 @@ export default function EventoCierre() {
       )
       .slice(0, 20);
   }, [faltan, agregarBusqueda]);
+
+  const copiarInvite = async () => {
+    if (!inviteUrl) {
+      toast.error('No hay link de invitados todavía.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      toast.success('Link de invitados copiado.');
+    } catch {
+      toast.error('No se pudo copiar. Copialo a mano del cuadro.');
+    }
+  };
 
   const guardarLink = async () => {
     setGuardandoLink(true);
@@ -151,10 +205,14 @@ export default function EventoCierre() {
     }
   };
 
-  const toggleSena = async (item: Anotado) => {
+  const toggleSenaAlumno = async (item: Anotado) => {
     const next = !item.senaPagada;
     setAnotados((prev) => prev.map((a) => (a.id === item.id ? { ...a, senaPagada: next } : a)));
-    setContadores((c) => ({ ...c, senaPagada: c.senaPagada + (next ? 1 : -1) }));
+    setContadores((c) => ({
+      ...c,
+      senaPagada: c.senaPagada + (next ? 1 : -1),
+      alumnosPagaron: c.alumnosPagaron + (next ? 1 : -1),
+    }));
     try {
       const res = await fetch(`${getApiBase()}/api/evento-cierre/inscripciones/${item.id}`, {
         method: 'PATCH',
@@ -167,12 +225,45 @@ export default function EventoCierre() {
       }
     } catch (e) {
       setAnotados((prev) => prev.map((a) => (a.id === item.id ? { ...a, senaPagada: item.senaPagada } : a)));
-      setContadores((c) => ({ ...c, senaPagada: c.senaPagada + (next ? -1 : 1) }));
+      setContadores((c) => ({
+        ...c,
+        senaPagada: c.senaPagada + (next ? -1 : 1),
+        alumnosPagaron: c.alumnosPagaron + (next ? -1 : 1),
+      }));
       toast.error(e instanceof Error ? e.message : 'No se pudo actualizar el pago.');
     }
   };
 
-  const sacar = async (item: Anotado) => {
+  const toggleSenaInvitado = async (item: Invitado) => {
+    const next = !item.senaPagada;
+    setInvitados((prev) => prev.map((a) => (a.id === item.id ? { ...a, senaPagada: next } : a)));
+    setContadores((c) => ({
+      ...c,
+      senaPagada: c.senaPagada + (next ? 1 : -1),
+      invitadosPagaron: c.invitadosPagaron + (next ? 1 : -1),
+    }));
+    try {
+      const res = await fetch(`${getApiBase()}/api/evento-cierre/invitados/${item.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ senaPagada: next }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'No se pudo actualizar.');
+      }
+    } catch (e) {
+      setInvitados((prev) => prev.map((a) => (a.id === item.id ? { ...a, senaPagada: item.senaPagada } : a)));
+      setContadores((c) => ({
+        ...c,
+        senaPagada: c.senaPagada + (next ? -1 : 1),
+        invitadosPagaron: c.invitadosPagaron + (next ? -1 : 1),
+      }));
+      toast.error(e instanceof Error ? e.message : 'No se pudo actualizar el pago.');
+    }
+  };
+
+  const sacarAlumno = async (item: Anotado) => {
     const ok = await toast.confirm(`¿Sacá a ${item.nombre} ${item.apellido} de la lista del evento?`, {
       title: 'Quitar inscripción',
       confirmText: 'Quitar',
@@ -188,6 +279,28 @@ export default function EventoCierre() {
         throw new Error(json.error || 'No se pudo quitar.');
       }
       toast.success('Quitado de la lista.');
+      await cargar();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo quitar.');
+    }
+  };
+
+  const sacarInvitado = async (item: Invitado) => {
+    const ok = await toast.confirm(`¿Sacá a ${item.nombre} ${item.apellido} de los invitados?`, {
+      title: 'Quitar invitado',
+      confirmText: 'Quitar',
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`${getApiBase()}/api/evento-cierre/invitados/${item.id}`, {
+        method: 'DELETE',
+        headers,
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'No se pudo quitar.');
+      }
+      toast.success('Invitado quitado.');
       await cargar();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'No se pudo quitar.');
@@ -222,7 +335,7 @@ export default function EventoCierre() {
       `Te invitamos a la clase de cierre de fin de año en la playa 🌊\n` +
       `${evento?.fechaLabel || 'Sábado 12/12'} · ${evento?.hora || '08:00'} hs · ${evento?.lugar || 'Playa Varese'}\n` +
       `Pilates Mat + desayuno compartido.\n\n` +
-      `El costo del evento es $${(evento?.senaMonto || 5000).toLocaleString('es-AR')}. Pagá primero y después anótate desde Tu clase` +
+      `El costo del evento es $${(evento?.senaMonto || 6000).toLocaleString('es-AR')}. Pagá primero y después anótate desde Tu clase` +
       (link ? `:\n${link}\n\n` : '.\n\n') +
       `¡Te esperamos!`
     );
@@ -256,13 +369,14 @@ export default function EventoCierre() {
         <h1 className="page-title">Evento playa</h1>
       </div>
       <p className="text-sm text-savia-muted mb-5">
-        Lista de anotados, pagos y quienes faltan para avisar por WhatsApp.
+        Lista de alumnos, invitados de afuera, pagos y quienes faltan.
       </p>
 
       {evento.pruebaAlumno && (
         <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           Todavía en prueba: en la app del alumno solo lo ve el DNI{' '}
-          <strong>{(evento.visibleSoloDnis || []).join(', ') || '—'}</strong>. Cuando quieras abrirlo a todos, avisame.
+          <strong>{(evento.visibleSoloDnis || []).join(', ') || '—'}</strong>. El link de invitados
+          externos sí funciona para cualquiera.
         </div>
       )}
 
@@ -290,12 +404,16 @@ export default function EventoCierre() {
             <MapPin className="w-4 h-4 text-savia-terra" /> {evento.lugar}
           </p>
           <p className="text-savia-muted">{evento.descripcion}</p>
+          <p className="font-semibold tabular-nums">
+            Costo: ${evento.senaMonto.toLocaleString('es-AR')}
+          </p>
         </div>
       </section>
 
-      <div className="grid grid-cols-3 gap-3 mb-5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
         {[
-          { label: 'Anotados', value: contadores.anotados },
+          { label: 'Alumnos', value: contadores.alumnos },
+          { label: 'Invitados', value: contadores.invitados },
           { label: 'Pagaron', value: contadores.senaPagada },
           { label: 'Faltan', value: contadores.faltan },
         ].map((c) => (
@@ -307,10 +425,21 @@ export default function EventoCierre() {
       </div>
 
       <div className="card mb-5 space-y-3">
+        <h2 className="text-sm font-semibold text-savia-ink">Link para gente de afuera</h2>
+        <p className="text-xs text-savia-muted">
+          Compartilo por WhatsApp. Se anotan con nombre, apellido y DNI (sin ser alumnos).
+        </p>
+        <input type="text" readOnly value={inviteUrl} className="input-field text-xs" />
+        <button type="button" onClick={() => void copiarInvite()} className="btn-primary inline-flex items-center gap-2">
+          <Copy className="w-4 h-4" />
+          Copiar link de invitados
+        </button>
+      </div>
+
+      <div className="card mb-5 space-y-3">
         <h2 className="text-sm font-semibold text-savia-ink">Link de pago (Mercado Pago)</h2>
         <p className="text-xs text-savia-muted">
           Pegá el link del costo del evento (${evento.senaMonto.toLocaleString('es-AR')}, el que no te cobra comisión).
-          Las alumnas tienen que pagar antes de anotarse.
         </p>
         <input
           type="url"
@@ -332,18 +461,27 @@ export default function EventoCierre() {
       <div className="flex flex-wrap gap-2 mb-4">
         <button
           type="button"
-          onClick={() => setTab('anotados')}
+          onClick={() => setTab('alumnos')}
           className={`px-3 py-1.5 rounded-full text-sm font-medium ${
-            tab === 'anotados' ? 'bg-savia-olive text-white' : 'bg-savia-creamDeep text-savia-ink'
+            tab === 'alumnos' ? 'bg-savia-olive text-white' : 'bg-savia-creamDeep text-savia-ink'
           }`}
         >
-          Anotados ({contadores.anotados})
+          Alumnos ({contadores.alumnos})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('invitados')}
+          className={`px-3 py-1.5 rounded-full text-sm font-medium ${
+            tab === 'invitados' ? 'bg-savia-terra text-white' : 'bg-savia-creamDeep text-savia-ink'
+          }`}
+        >
+          Invitados ({contadores.invitados})
         </button>
         <button
           type="button"
           onClick={() => setTab('faltan')}
           className={`px-3 py-1.5 rounded-full text-sm font-medium ${
-            tab === 'faltan' ? 'bg-savia-terra text-white' : 'bg-savia-creamDeep text-savia-ink'
+            tab === 'faltan' ? 'bg-savia-ink text-savia-cream' : 'bg-savia-creamDeep text-savia-ink'
           }`}
         >
           Faltan ({contadores.faltan})
@@ -412,10 +550,10 @@ export default function EventoCierre() {
         />
       </div>
 
-      {tab === 'anotados' ? (
+      {tab === 'alumnos' ? (
         <ul className="space-y-2">
           {anotadosFiltrados.length === 0 ? (
-            <li className="card text-sm text-savia-muted">Todavía no hay anotados.</li>
+            <li className="card text-sm text-savia-muted">Todavía no hay alumnos anotados.</li>
           ) : (
             anotadosFiltrados.map((a) => (
               <li key={a.id} className="card flex flex-col sm:flex-row sm:items-center gap-3">
@@ -431,7 +569,7 @@ export default function EventoCierre() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void toggleSena(a)}
+                    onClick={() => void toggleSenaAlumno(a)}
                     className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
                       a.senaPagada
                         ? 'bg-savia-oliveSoft text-savia-oliveDeep'
@@ -443,7 +581,46 @@ export default function EventoCierre() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void sacar(a)}
+                    onClick={() => void sacarAlumno(a)}
+                    className="rounded-full p-2 text-savia-muted hover:bg-savia-creamDeep"
+                    title="Quitar"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </li>
+            ))
+          )}
+        </ul>
+      ) : tab === 'invitados' ? (
+        <ul className="space-y-2">
+          {invitadosFiltrados.length === 0 ? (
+            <li className="card text-sm text-savia-muted">Todavía no hay invitados de afuera.</li>
+          ) : (
+            invitadosFiltrados.map((a) => (
+              <li key={a.id} className="card flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-savia-ink">
+                    {a.apellido}, {a.nombre}
+                  </p>
+                  <p className="text-xs text-savia-muted">DNI {a.dni} · invitado externo</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void toggleSenaInvitado(a)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                      a.senaPagada
+                        ? 'bg-savia-oliveSoft text-savia-oliveDeep'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {a.senaPagada ? <Check className="w-3.5 h-3.5" /> : null}
+                    {a.senaPagada ? 'Pagó' : 'Pago pendiente'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void sacarInvitado(a)}
                     className="rounded-full p-2 text-savia-muted hover:bg-savia-creamDeep"
                     title="Quitar"
                   >

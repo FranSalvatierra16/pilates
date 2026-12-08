@@ -26,7 +26,8 @@ function DocumentTitle() {
     // Portal alumno / registro: ellos setean título y apple-mobile-web-app-title (ej. Savia).
     if (
       location.pathname.startsWith('/mi-clase') ||
-      location.pathname.startsWith('/registro')
+      location.pathname.startsWith('/registro') ||
+      location.pathname.startsWith('/evento-invitar')
     ) {
       return;
     }
@@ -96,6 +97,7 @@ import Alumnos from './pages/Alumnos';
 import FichasSalud from './pages/FichasSalud';
 import Hoy from './pages/Hoy';
 import EventoCierre from './pages/EventoCierre';
+import EventoInvitar from './pages/EventoInvitar';
 import Profesores from './pages/Profesores';
 import HorasProfes from './pages/HorasProfes';
 import Actividades from './pages/Actividades';
@@ -276,6 +278,7 @@ function App() {
               <>
           <Route path="/login" element={<Login />} />
           <Route path="/registro" element={<RegistroLink />} />
+          <Route path="/evento-invitar" element={<EventoInvitar />} />
           <Route path="/mi-clase" element={<MiClase />} />
           <Route path="/" element={<RootMarketingOrPwaEntry />} />
           <Route path="/entrada" element={<EntrySelector />} />

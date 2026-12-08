@@ -467,8 +467,24 @@ async function migrateEventoCierre(db) {
         PRIMARY KEY (sucursal_id, evento_id)
       )
     `);
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS evento_invitados (
+        id TEXT PRIMARY KEY,
+        sucursal_id TEXT NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+        evento_id TEXT NOT NULL,
+        nombre TEXT NOT NULL,
+        apellido TEXT NOT NULL,
+        dni TEXT NOT NULL,
+        sena_pagada BOOLEAN NOT NULL DEFAULT false,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (sucursal_id, evento_id, dni)
+      )
+    `);
     await db.query(
       'CREATE INDEX IF NOT EXISTS idx_evento_inscripciones_sucursal_evento ON evento_inscripciones(sucursal_id, evento_id)'
+    );
+    await db.query(
+      'CREATE INDEX IF NOT EXISTS idx_evento_invitados_sucursal_evento ON evento_invitados(sucursal_id, evento_id)'
     );
   } catch (e) {
     console.warn('Migración evento cierre:', e.message);
@@ -486,7 +502,7 @@ const EVENTO_CIERRE = {
   fechaLabel: 'Sábado 12/12',
   hora: '08:00',
   lugar: 'Playa Varese',
-  senaMonto: 5000,
+  senaMonto: 6000,
   imagenUrl: '/evento-cierre-2026.jpg',
   /** Mientras probás: solo este DNI ve el evento en la app del alumno. Sacá el DNI (array vacío) para abrirlo a todos. */
   visibleSoloDnis: ['43740931'],
@@ -4749,6 +4765,125 @@ app.post('/api/alumno-portal/evento-cierre/anotarse', async (req, res) => {
   }
 });
 
+app.get('/api/public/evento-cierre', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = String(req.query.sucursalId || '').trim();
+    if (!sid) return res.status(400).json({ error: 'Falta la sede.' });
+    if (!(await esSucursalSavia(db, sid))) {
+      return res.status(404).json({ error: 'Evento no disponible.' });
+    }
+    const { rows: brand } = await db.query(
+      'SELECT nombre_lugar FROM sucursales WHERE id = $1',
+      [sid]
+    );
+    const link = await senaLinkEvento(db, sid);
+    res.json({
+      ok: true,
+      sucursalId: sid,
+      nombreLugar: brand[0]?.nombre_lugar || 'Savia',
+      evento: payloadEventoPublico(link, null),
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/public/evento-cierre/invitar', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = String(req.body?.sucursalId || '').trim();
+    const nombre = String(req.body?.nombre || '').trim();
+    const apellido = String(req.body?.apellido || '').trim();
+    const dniNorm = normalizarDni(req.body?.dni);
+    if (!sid) return res.status(400).json({ error: 'Falta la sede.' });
+    if (!(await esSucursalSavia(db, sid))) {
+      return res.status(404).json({ error: 'Evento no disponible.' });
+    }
+    if (!nombre || !apellido) return res.status(400).json({ error: 'Completá nombre y apellido.' });
+    if (!dniNorm || dniNorm.length < 6) return res.status(400).json({ error: 'Ingresá un DNI válido.' });
+
+    const link = await senaLinkEvento(db, sid);
+
+    // Si ya es alumno de la sede, lo anotamos como alumno (no como invitado externo).
+    const { rows: alumnoRows } = await db.query(
+      `SELECT id FROM alumnos
+        WHERE sucursal_id = $1
+          AND activo IS DISTINCT FROM false
+          AND regexp_replace(COALESCE(dni, ''), '[^0-9]', '', 'g') = $2
+        LIMIT 1`,
+      [sid, dniNorm]
+    );
+    if (alumnoRows.length) {
+      const alumnoId = alumnoRows[0].id;
+      const id = crypto.randomUUID();
+      await db.query(
+        `INSERT INTO evento_inscripciones (id, sucursal_id, evento_id, alumno_id, sena_pagada, anotado_por)
+         VALUES ($1, $2, $3, $4, false, 'alumno')
+         ON CONFLICT (sucursal_id, evento_id, alumno_id) DO NOTHING`,
+        [id, sid, EVENTO_CIERRE.id, alumnoId]
+      );
+      const { rows: insc } = await db.query(
+        `SELECT id, sena_pagada FROM evento_inscripciones
+          WHERE sucursal_id = $1 AND evento_id = $2 AND alumno_id = $3 LIMIT 1`,
+        [sid, EVENTO_CIERRE.id, alumnoId]
+      );
+      return res.json({
+        ok: true,
+        tipo: 'alumno',
+        evento: payloadEventoPublico(link, insc[0] || null),
+      });
+    }
+
+    const { rows: existingInv } = await db.query(
+      `SELECT id, sena_pagada FROM evento_invitados
+        WHERE sucursal_id = $1 AND evento_id = $2 AND dni = $3
+        LIMIT 1`,
+      [sid, EVENTO_CIERRE.id, dniNorm]
+    );
+    if (existingInv.length) {
+      return res.json({
+        ok: true,
+        tipo: 'invitado',
+        yaAnotado: true,
+        evento: {
+          ...payloadEventoPublico(link, existingInv[0]),
+          nombre,
+          apellido,
+          dni: dniNorm,
+        },
+      });
+    }
+
+    const id = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO evento_invitados (id, sucursal_id, evento_id, nombre, apellido, dni, sena_pagada)
+       VALUES ($1, $2, $3, $4, $5, $6, false)`,
+      [id, sid, EVENTO_CIERRE.id, nombre, apellido, dniNorm]
+    );
+    res.json({
+      ok: true,
+      tipo: 'invitado',
+      yaAnotado: false,
+      evento: {
+        ...payloadEventoPublico(link, { id, sena_pagada: false }),
+        nombre,
+        apellido,
+        dni: dniNorm,
+      },
+    });
+  } catch (e) {
+    console.error(e);
+    if (e?.code === '23505') {
+      return res.status(409).json({ error: 'Ese DNI ya está anotado al evento.' });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/evento-cierre', async (req, res) => {
   try {
     const db = await getPool();
@@ -4768,6 +4903,13 @@ app.get('/api/evento-cierre', async (req, res) => {
         ORDER BY a.apellido ASC, a.nombre ASC`,
       [sid, EVENTO_CIERRE.id]
     );
+    const { rows: invitados } = await db.query(
+      `SELECT id, nombre, apellido, dni, sena_pagada, created_at
+         FROM evento_invitados
+        WHERE sucursal_id = $1 AND evento_id = $2
+        ORDER BY apellido ASC, nombre ASC`,
+      [sid, EVENTO_CIERRE.id]
+    );
     const { rows: todos } = await db.query(
       `SELECT a.id, a.nombre, a.apellido, a.dni, a.telefono
          FROM alumnos a
@@ -4777,11 +4919,14 @@ app.get('/api/evento-cierre', async (req, res) => {
     );
     const idsAnotados = new Set(anotados.map((r) => r.alumno_id));
     const faltan = todos.filter((a) => !idsAnotados.has(a.id));
+    const alumnosPagaron = anotados.filter((r) => r.sena_pagada).length;
+    const invitadosPagaron = invitados.filter((r) => r.sena_pagada).length;
     res.json({
       evento: {
         ...payloadEventoPublico(link, null),
         visibleSoloDnis: EVENTO_CIERRE.visibleSoloDnis,
         pruebaAlumno: (EVENTO_CIERRE.visibleSoloDnis || []).length > 0,
+        invitePath: `/evento-invitar?sucursalId=${encodeURIComponent(sid)}`,
       },
       anotados: anotados.map((r) => ({
         id: r.id,
@@ -4792,6 +4937,16 @@ app.get('/api/evento-cierre', async (req, res) => {
         telefono: r.telefono || '',
         senaPagada: !!r.sena_pagada,
         anotadoPor: r.anotado_por,
+        tipo: 'alumno',
+        createdAt: r.created_at?.toISOString?.() ?? r.created_at,
+      })),
+      invitados: invitados.map((r) => ({
+        id: r.id,
+        nombre: r.nombre,
+        apellido: r.apellido,
+        dni: r.dni,
+        senaPagada: !!r.sena_pagada,
+        tipo: 'invitado',
         createdAt: r.created_at?.toISOString?.() ?? r.created_at,
       })),
       faltan: faltan.map((a) => ({
@@ -4802,8 +4957,12 @@ app.get('/api/evento-cierre', async (req, res) => {
         telefono: a.telefono || '',
       })),
       contadores: {
-        anotados: anotados.length,
-        senaPagada: anotados.filter((r) => r.sena_pagada).length,
+        anotados: anotados.length + invitados.length,
+        alumnos: anotados.length,
+        invitados: invitados.length,
+        senaPagada: alumnosPagaron + invitadosPagaron,
+        alumnosPagaron,
+        invitadosPagaron,
         faltan: faltan.length,
       },
     });
@@ -4905,6 +5064,50 @@ app.delete('/api/evento-cierre/inscripciones/:id', async (req, res) => {
       [id, sid, EVENTO_CIERRE.id]
     );
     if (!rowCount) return res.status(404).json({ error: 'Inscripción no encontrada.' });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.patch('/api/evento-cierre/invitados/:id', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    const id = String(req.params.id || '').trim();
+    if (typeof req.body?.senaPagada !== 'boolean') {
+      return res.status(400).json({ error: 'Indicá si pagó el evento.' });
+    }
+    const { rowCount } = await db.query(
+      `UPDATE evento_invitados
+          SET sena_pagada = $1
+        WHERE id = $2 AND sucursal_id = $3 AND evento_id = $4`,
+      [req.body.senaPagada, id, sid, EVENTO_CIERRE.id]
+    );
+    if (!rowCount) return res.status(404).json({ error: 'Invitado no encontrado.' });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/evento-cierre/invitados/:id', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    const id = String(req.params.id || '').trim();
+    const { rowCount } = await db.query(
+      `DELETE FROM evento_invitados
+        WHERE id = $1 AND sucursal_id = $2 AND evento_id = $3`,
+      [id, sid, EVENTO_CIERRE.id]
+    );
+    if (!rowCount) return res.status(404).json({ error: 'Invitado no encontrado.' });
     res.json({ ok: true });
   } catch (e) {
     console.error(e);

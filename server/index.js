@@ -486,6 +486,20 @@ async function migrateEventoCierre(db) {
     await db.query(
       'CREATE INDEX IF NOT EXISTS idx_evento_invitados_sucursal_evento ON evento_invitados(sucursal_id, evento_id)'
     );
+    // Asegura el link de pago vigente ($6000) en todas las sedes Savia.
+    if (EVENTO_CIERRE.senaLinkDefault) {
+      const { rows: savias } = await db.query(
+        `SELECT id FROM sucursales WHERE nombre_lugar ILIKE '%savia%'`
+      );
+      for (const s of savias) {
+        await db.query(
+          `INSERT INTO evento_ajustes (sucursal_id, evento_id, sena_link)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (sucursal_id, evento_id) DO UPDATE SET sena_link = EXCLUDED.sena_link`,
+          [s.id, EVENTO_CIERRE.id, EVENTO_CIERRE.senaLinkDefault]
+        );
+      }
+    }
   } catch (e) {
     console.warn('Migración evento cierre:', e.message);
   }
@@ -539,15 +553,16 @@ async function esSucursalSavia(db, sucursalId) {
 }
 
 async function senaLinkEvento(db, sucursalId) {
+  // Link fijo del evento ($6000). Si hay override en env, manda eso.
+  const fromEnv = String(process.env.EVENTO_CIERRE_MP_LINK || '').trim();
+  if (fromEnv) return fromEnv;
+  const fixed = String(EVENTO_CIERRE.senaLinkDefault || '').trim();
+  if (fixed) return fixed;
   const { rows } = await db.query(
     'SELECT sena_link FROM evento_ajustes WHERE sucursal_id = $1 AND evento_id = $2',
     [sucursalId, EVENTO_CIERRE.id]
   );
-  const fromDb = (rows[0]?.sena_link || '').trim();
-  if (fromDb) return fromDb;
-  const fromEnv = String(process.env.EVENTO_CIERRE_MP_LINK || '').trim();
-  if (fromEnv) return fromEnv;
-  return String(EVENTO_CIERRE.senaLinkDefault || '').trim();
+  return (rows[0]?.sena_link || '').trim();
 }
 
 function payloadEventoPublico(senaLink, inscripcion) {

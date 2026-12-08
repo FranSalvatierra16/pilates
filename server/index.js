@@ -504,6 +504,8 @@ const EVENTO_CIERRE = {
   lugar: 'Playa Varese',
   senaMonto: 6000,
   imagenUrl: '/evento-cierre-2026.jpg',
+  /** Link de Mercado Pago del costo del evento (sin comisión). */
+  senaLinkDefault: 'https://mpago.la/1jwmCpJ',
   /** Cierre de inscripciones (hora Argentina). */
   cierreInscripcionesAt: '2026-12-11T12:00:00-03:00',
   cierreInscripcionesLabel: 'Viernes 11/12 a las 12:00',
@@ -543,7 +545,9 @@ async function senaLinkEvento(db, sucursalId) {
   );
   const fromDb = (rows[0]?.sena_link || '').trim();
   if (fromDb) return fromDb;
-  return String(process.env.EVENTO_CIERRE_MP_LINK || '').trim();
+  const fromEnv = String(process.env.EVENTO_CIERRE_MP_LINK || '').trim();
+  if (fromEnv) return fromEnv;
+  return String(EVENTO_CIERRE.senaLinkDefault || '').trim();
 }
 
 function payloadEventoPublico(senaLink, inscripcion) {

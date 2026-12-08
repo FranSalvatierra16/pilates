@@ -67,9 +67,9 @@ export default function EventoCountdown({ cierreAt, cierreLabel, className = '' 
 }
 
 export function eventoInscripcionesAbiertasCliente(cierreAt?: string, flag?: boolean) {
-  if (typeof flag === 'boolean' && !flag) return false;
+  if (flag === false) return false;
   if (!cierreAt) return flag !== false;
   const ms = new Date(cierreAt).getTime();
-  if (!Number.isFinite(ms)) return flag !== false;
+  if (!Number.isFinite(ms)) return true;
   return Date.now() < ms;
 }

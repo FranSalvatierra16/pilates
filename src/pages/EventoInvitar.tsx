@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Calendar, Clock, ExternalLink, Loader2, MapPin, Waves } from 'lucide-react';
+import EventoCountdown, { eventoInscripcionesAbiertasCliente } from '../components/EventoCountdown';
 
 const getBase = () => (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 
@@ -15,6 +16,9 @@ type EventoPublico = {
   senaMonto: number;
   senaLink: string;
   imagenUrl: string;
+  cierreInscripcionesAt?: string;
+  cierreInscripcionesLabel?: string;
+  inscripcionesAbiertas?: boolean;
   anotado?: boolean;
   senaPagada?: boolean;
 };
@@ -61,6 +65,14 @@ export default function EventoInvitar() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sucursalId || !evento) return;
+    if (
+      !eventoInscripcionesAbiertasCliente(evento.cierreInscripcionesAt, evento.inscripcionesAbiertas)
+    ) {
+      setError(
+        `Las anotaciones cerraron el ${evento.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.`
+      );
+      return;
+    }
     setError('');
     setSending(true);
     try {
@@ -151,6 +163,13 @@ export default function EventoInvitar() {
               {evento.eslogan}
             </div>
 
+            {evento.cierreInscripcionesAt ? (
+              <EventoCountdown
+                cierreAt={evento.cierreInscripcionesAt}
+                cierreLabel={evento.cierreInscripcionesLabel || 'Viernes 11/12 a las 12:00'}
+              />
+            ) : null}
+
             <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">
                 Costo del evento
@@ -184,7 +203,10 @@ export default function EventoInvitar() {
                   </p>
                 )}
               </div>
-            ) : (
+            ) : eventoInscripcionesAbiertasCliente(
+                evento.cierreInscripcionesAt,
+                evento.inscripcionesAbiertas
+              ) ? (
               <form onSubmit={handleSubmit} className="space-y-3">
                 <p className="text-sm font-semibold text-savia-ink pt-1">Datos para anotarte</p>
                 <div>
@@ -243,6 +265,11 @@ export default function EventoInvitar() {
                   {sending ? 'Anotándote…' : 'Ya pagué · Anotarme'}
                 </button>
               </form>
+            ) : (
+              <div className="rounded-2xl px-4 py-3 text-sm font-medium bg-amber-50 text-amber-950">
+                Ya no se puede anotar. El cupo online cerró el{' '}
+                {evento.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.
+              </div>
             )}
           </div>
         </article>

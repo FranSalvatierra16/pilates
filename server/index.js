@@ -504,6 +504,9 @@ const EVENTO_CIERRE = {
   lugar: 'Playa Varese',
   senaMonto: 6000,
   imagenUrl: '/evento-cierre-2026.jpg',
+  /** Cierre de inscripciones (hora Argentina). */
+  cierreInscripcionesAt: '2026-12-11T12:00:00-03:00',
+  cierreInscripcionesLabel: 'Viernes 11/12 a las 12:00',
   /** Mientras probás: solo este DNI ve el evento en la app del alumno. Sacá el DNI (array vacío) para abrirlo a todos. */
   visibleSoloDnis: ['43740931'],
 };
@@ -516,6 +519,16 @@ function alumnoVeEventoCierre(dni) {
   const solo = EVENTO_CIERRE.visibleSoloDnis || [];
   if (!solo.length) return true;
   return solo.includes(normalizarDniEvento(dni));
+}
+
+function eventoInscripcionesAbiertas() {
+  const cierre = new Date(EVENTO_CIERRE.cierreInscripcionesAt).getTime();
+  if (!Number.isFinite(cierre)) return true;
+  return Date.now() < cierre;
+}
+
+function mensajeEventoInscripcionesCerradas() {
+  return `Las anotaciones cerraron el ${EVENTO_CIERRE.cierreInscripcionesLabel}.`;
 }
 
 async function esSucursalSavia(db, sucursalId) {
@@ -534,6 +547,7 @@ async function senaLinkEvento(db, sucursalId) {
 }
 
 function payloadEventoPublico(senaLink, inscripcion) {
+  const abiertas = eventoInscripcionesAbiertas();
   return {
     id: EVENTO_CIERRE.id,
     titulo: EVENTO_CIERRE.titulo,
@@ -547,6 +561,9 @@ function payloadEventoPublico(senaLink, inscripcion) {
     senaMonto: EVENTO_CIERRE.senaMonto,
     senaLink: senaLink || '',
     imagenUrl: EVENTO_CIERRE.imagenUrl,
+    cierreInscripcionesAt: EVENTO_CIERRE.cierreInscripcionesAt,
+    cierreInscripcionesLabel: EVENTO_CIERRE.cierreInscripcionesLabel,
+    inscripcionesAbiertas: abiertas,
     anotado: !!inscripcion,
     senaPagada: !!inscripcion?.sena_pagada,
     inscripcionId: inscripcion?.id || null,
@@ -4744,6 +4761,9 @@ app.post('/api/alumno-portal/evento-cierre/anotarse', async (req, res) => {
     if (!alumnoVeEventoCierre(alumno.dni)) {
       return res.status(403).json({ error: 'Todavía no está abierto el evento para tu cuenta.' });
     }
+    if (!eventoInscripcionesAbiertas()) {
+      return res.status(403).json({ error: mensajeEventoInscripcionesCerradas() });
+    }
     const id = crypto.randomUUID();
     await db.query(
       `INSERT INTO evento_inscripciones (id, sucursal_id, evento_id, alumno_id, sena_pagada, anotado_por)
@@ -4805,6 +4825,9 @@ app.post('/api/public/evento-cierre/invitar', async (req, res) => {
     }
     if (!nombre || !apellido) return res.status(400).json({ error: 'Completá nombre y apellido.' });
     if (!dniNorm || dniNorm.length < 6) return res.status(400).json({ error: 'Ingresá un DNI válido.' });
+    if (!eventoInscripcionesAbiertas()) {
+      return res.status(403).json({ error: mensajeEventoInscripcionesCerradas() });
+    }
 
     const link = await senaLinkEvento(db, sid);
 

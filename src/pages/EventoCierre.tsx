@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../components/ToastProvider';
+import EventoCountdown from '../components/EventoCountdown';
 import { urlWhatsApp } from '../utils/whatsapp';
 
 const getApiBase = () => (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
@@ -31,6 +32,9 @@ type EventoInfo = {
   senaMonto: number;
   senaLink: string;
   imagenUrl: string;
+  cierreInscripcionesAt?: string;
+  cierreInscripcionesLabel?: string;
+  inscripcionesAbiertas?: boolean;
   invitePath?: string;
   pruebaAlumno?: boolean;
   visibleSoloDnis?: string[];
@@ -337,6 +341,7 @@ export default function EventoCierre() {
       `Pilates Mat + desayuno compartido.\n\n` +
       `El costo del evento es $${(evento?.senaMonto || 6000).toLocaleString('es-AR')}. Pagá primero y después anótate desde Tu clase` +
       (link ? `:\n${link}\n\n` : '.\n\n') +
+      `Podés anotarte hasta el ${evento?.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.\n\n` +
       `¡Te esperamos!`
     );
   };
@@ -409,6 +414,15 @@ export default function EventoCierre() {
           </p>
         </div>
       </section>
+
+      {evento.cierreInscripcionesAt ? (
+        <div className="mb-5">
+          <EventoCountdown
+            cierreAt={evento.cierreInscripcionesAt}
+            cierreLabel={evento.cierreInscripcionesLabel || 'Viernes 11/12 a las 12:00'}
+          />
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
         {[

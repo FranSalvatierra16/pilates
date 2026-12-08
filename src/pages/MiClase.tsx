@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Calendar, UserPlus, UserMinus, Loader2, History, Sparkles, LogOut, ArrowLeft, RefreshCw, CheckCircle2, User, Lock, HeartPulse, ChevronRight, Waves, MapPin, Clock, ExternalLink } from 'lucide-react';
+import EventoCountdown, { eventoInscripcionesAbiertasCliente } from '../components/EventoCountdown';
 import { DIAS_SEMANA } from '../types';
 import { formatDate, getFechaFromSemanaYDia, getSemanaActual, getRangoSemana, hoyISO, isCuotaPorVencer, isCuotaVenceHoy, isCuotaVencida } from '../utils/date';
 import { useToast } from '../components/ToastProvider';
@@ -310,6 +311,9 @@ const MiClase = () => {
     senaMonto: number;
     senaLink: string;
     imagenUrl: string;
+    cierreInscripcionesAt?: string;
+    cierreInscripcionesLabel?: string;
+    inscripcionesAbiertas?: boolean;
     anotado: boolean;
     senaPagada: boolean;
   } | null>(null);
@@ -733,6 +737,17 @@ const MiClase = () => {
 
   const confirmarPagoYAnotarseEvento = async () => {
     if (!eventoCierre) return;
+    if (
+      !eventoInscripcionesAbiertasCliente(
+        eventoCierre.cierreInscripcionesAt,
+        eventoCierre.inscripcionesAbiertas
+      )
+    ) {
+      toast.error(
+        `Las anotaciones cerraron el ${eventoCierre.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.`
+      );
+      return;
+    }
     if (!eventoCierre.senaLink) {
       toast.error('Todavía no está el link de pago. Escribile al estudio.');
       return;
@@ -753,8 +768,22 @@ const MiClase = () => {
     await anotarseEventoCierre();
   };
 
+  const eventoAbierto =
+    !!eventoCierre &&
+    eventoInscripcionesAbiertasCliente(
+      eventoCierre.cierreInscripcionesAt,
+      eventoCierre.inscripcionesAbiertas
+    );
+
   const bloqueAccionesEvento = eventoCierre ? (
     <>
+      {eventoCierre.cierreInscripcionesAt ? (
+        <EventoCountdown
+          cierreAt={eventoCierre.cierreInscripcionesAt}
+          cierreLabel={eventoCierre.cierreInscripcionesLabel || 'Viernes 11/12 a las 12:00'}
+        />
+      ) : null}
+
       <div className="rounded-2xl border border-savia-sandSoft bg-savia-cream/60 px-4 py-3">
         <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted">Costo del evento</p>
         <p className="mt-1 text-lg font-semibold tabular-nums text-savia-ink">
@@ -768,32 +797,39 @@ const MiClase = () => {
       </div>
 
       {!eventoCierre.anotado ? (
-        <div className="space-y-3">
-          {eventoCierre.senaLink ? (
-            <a
-              href={eventoCierre.senaLink}
-              target="_blank"
-              rel="noreferrer"
-              className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
+        eventoAbierto ? (
+          <div className="space-y-3">
+            {eventoCierre.senaLink ? (
+              <a
+                href={eventoCierre.senaLink}
+                target="_blank"
+                rel="noreferrer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-savia-terra px-5 py-3.5 text-sm font-semibold text-white touch-manipulation"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Pagar ${eventoCierre.senaMonto.toLocaleString('es-AR')}
+              </a>
+            ) : (
+              <p className="text-xs text-center text-savia-muted">
+                El link de pago lo carga el estudio. Si no lo ves, escribinos por WhatsApp.
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => void confirmarPagoYAnotarseEvento()}
+              disabled={anotandoEvento || !eventoCierre.senaLink}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-savia-sand bg-white px-5 py-3.5 text-sm font-semibold text-savia-ink touch-manipulation disabled:opacity-60"
             >
-              <ExternalLink className="w-4 h-4" />
-              Pagar ${eventoCierre.senaMonto.toLocaleString('es-AR')}
-            </a>
-          ) : (
-            <p className="text-xs text-center text-savia-muted">
-              El link de pago lo carga el estudio. Si no lo ves, escribinos por WhatsApp.
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => void confirmarPagoYAnotarseEvento()}
-            disabled={anotandoEvento || !eventoCierre.senaLink}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-savia-sand bg-white px-5 py-3.5 text-sm font-semibold text-savia-ink touch-manipulation disabled:opacity-60"
-          >
-            {anotandoEvento ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
-            {anotandoEvento ? 'Anotándote…' : 'Ya pagué · Anotarme'}
-          </button>
-        </div>
+              {anotandoEvento ? <Loader2 className="w-4 h-4 animate-spin" /> : <Waves className="w-4 h-4" />}
+              {anotandoEvento ? 'Anotándote…' : 'Ya pagué · Anotarme'}
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-2xl px-4 py-3 text-sm font-medium bg-amber-50 text-amber-950">
+            Ya no se puede anotar. El cupo online cerró el{' '}
+            {eventoCierre.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.
+          </div>
+        )
       ) : (
         <div className="space-y-3">
           <div

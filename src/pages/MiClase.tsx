@@ -353,6 +353,7 @@ const MiClase = () => {
     frase: string;
   } | null>(null);
   const [resumenMesAbierto, setResumenMesAbierto] = useState<number | null>(null);
+  const [resumenTop10Abierto, setResumenTop10Abierto] = useState(false);
   const [dniInput, setDniInput] = useState('');
   const [sucursales, setSucursales] = useState<SucursalOption[]>([]);
   const [enviandoDni, setEnviandoDni] = useState(false);
@@ -715,7 +716,10 @@ const MiClase = () => {
   useEffect(() => {
     if (seccionActiva === 'evento' && !eventoCierre) setSeccionActiva('inicio');
     if (seccionActiva === 'resumen' && !resumenAnual) setSeccionActiva('inicio');
-    if (seccionActiva !== 'resumen') setResumenMesAbierto(null);
+    if (seccionActiva !== 'resumen') {
+      setResumenMesAbierto(null);
+      setResumenTop10Abierto(false);
+    }
   }, [seccionActiva, eventoCierre, resumenAnual]);
 
   useEffect(() => {
@@ -1207,6 +1211,7 @@ const MiClase = () => {
     setEventoCierre(null);
     setResumenAnual(null);
     setResumenMesAbierto(null);
+    setResumenTop10Abierto(false);
     setLoading(false);
     notifPromptHandledRef.current = false;
 
@@ -1827,6 +1832,65 @@ const MiClase = () => {
                   : null;
               const maxMes = Math.max(...resumenAnual.meses.map((x) => x.asistencias), 1);
 
+              if (resumenTop10Abierto) {
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setResumenTop10Abierto(false)}
+                      className={`inline-flex items-center gap-1.5 text-sm font-medium mb-4 touch-manipulation ${
+                        isSavia ? 'text-savia-terra hover:text-savia-terraDeep' : 'text-primary-600'
+                      }`}
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      Volver al año
+                    </button>
+                    <article className={`${cardCls} p-5 text-left animate-savia-fade-up space-y-4`}>
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-savia-terra text-white">
+                          <Trophy className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h1 className="font-saviaDisplay text-2xl text-savia-ink tracking-tight">
+                            Top 10 · {resumenAnual.anio}
+                          </h1>
+                          <p className="text-sm text-savia-muted">Quiénes más asistieron este año</p>
+                        </div>
+                      </div>
+                      <ul className="space-y-1.5">
+                        {(resumenAnual.top10 || []).map((a) => (
+                          <li
+                            key={`${a.posicion}-${a.apellido}-${a.nombre}`}
+                            className={`rounded-2xl px-3 py-2.5 flex items-center gap-3 text-sm ${
+                              a.sosVos
+                                ? 'bg-savia-terraSoft/60 border border-savia-terra/30'
+                                : 'bg-savia-creamDeep/50'
+                            }`}
+                          >
+                            <span
+                              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold flex-shrink-0 ${
+                                a.posicion <= 3
+                                  ? 'bg-savia-terra text-white'
+                                  : 'bg-white text-savia-ink'
+                              }`}
+                            >
+                              {a.posicion}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-savia-ink">
+                              {a.apellido}, {a.nombre}
+                              {a.sosVos ? ' · vos' : ''}
+                            </span>
+                            <span className="tabular-nums text-savia-muted flex-shrink-0">
+                              {a.asistencias}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  </>
+                );
+              }
+
               if (mesDetalle) {
                 return (
                   <>
@@ -1950,40 +2014,20 @@ const MiClase = () => {
                       </div>
                     ) : null}
 
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted mb-2">
-                        Top 10 del año
-                      </p>
-                      <ul className="space-y-1.5">
-                        {(resumenAnual.top10 || []).map((a) => (
-                          <li
-                            key={`${a.posicion}-${a.apellido}-${a.nombre}`}
-                            className={`rounded-2xl px-3 py-2 flex items-center gap-3 text-sm ${
-                              a.sosVos
-                                ? 'bg-savia-terraSoft/60 border border-savia-terra/30'
-                                : 'bg-savia-creamDeep/50'
-                            }`}
-                          >
-                            <span
-                              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold flex-shrink-0 ${
-                                a.posicion <= 3
-                                  ? 'bg-savia-terra text-white'
-                                  : 'bg-white text-savia-ink'
-                              }`}
-                            >
-                              {a.posicion}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-savia-ink">
-                              {a.apellido}, {a.nombre}
-                              {a.sosVos ? ' · vos' : ''}
-                            </span>
-                            <span className="tabular-nums text-savia-muted flex-shrink-0">
-                              {a.asistencias}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setResumenTop10Abierto(true)}
+                      className="w-full text-left rounded-2xl border border-savia-sandSoft bg-white/70 px-4 py-3 flex items-center gap-3 touch-manipulation hover:border-savia-terra/40"
+                    >
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-savia-terra text-white flex-shrink-0">
+                        <Trophy className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-savia-ink">Ver top 10</p>
+                        <p className="text-xs text-savia-muted mt-0.5">Quiénes más asistieron este año</p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-savia-muted flex-shrink-0" />
+                    </button>
 
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted mb-2">

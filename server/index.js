@@ -5148,8 +5148,8 @@ app.delete('/api/evento-cierre/invitados/:id', async (req, res) => {
 /** Resumen / ranking anual Savia. visibleSoloDnis vacío = todos los alumnos. */
 const RESUMEN_ANUAL = {
   anioDefault: 2026,
-  /** Mientras probás el resumen en la app del alumno. */
-  visibleSoloDnis: ['43740931'],
+  /** Vacío = todos los alumnos. */
+  visibleSoloDnis: [],
 };
 
 function alumnoVeResumenAnual(dni) {

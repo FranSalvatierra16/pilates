@@ -5145,6 +5145,195 @@ app.delete('/api/evento-cierre/invitados/:id', async (req, res) => {
   }
 });
 
+/** Resumen / ranking anual Savia. visibleSoloDnis vacío = todos los alumnos. */
+const RESUMEN_ANUAL = {
+  anioDefault: 2026,
+  /** Mientras probás el resumen en la app del alumno. */
+  visibleSoloDnis: ['43740931'],
+};
+
+function alumnoVeResumenAnual(dni) {
+  const solo = RESUMEN_ANUAL.visibleSoloDnis || [];
+  if (!solo.length) return true;
+  return solo.includes(normalizarDni(dni));
+}
+
+function anioResumenFromQuery(raw) {
+  const n = parseInt(String(raw || RESUMEN_ANUAL.anioDefault), 10);
+  if (!Number.isFinite(n) || n < 2020 || n > 2100) return RESUMEN_ANUAL.anioDefault;
+  return n;
+}
+
+async function rankingAnualSucursal(db, sucursalId, anio) {
+  const like = `${anio}-%`;
+  const { rows } = await db.query(
+    `WITH base AS (
+       SELECT asi.alumno_id,
+              COUNT(DISTINCT (asi.turno_id, asi.semana)) FILTER (WHERE asi.estado = 'asistio') AS asistencias,
+              COUNT(DISTINCT (asi.turno_id, asi.semana)) FILTER (WHERE asi.estado = 'no_asistio') AS faltas
+         FROM asistencias asi
+         JOIN turnos t ON t.id = asi.turno_id AND t.sucursal_id = $1
+        WHERE asi.semana LIKE $2
+          AND asi.estado IN ('asistio', 'no_asistio')
+        GROUP BY asi.alumno_id
+     )
+     SELECT a.id, a.nombre, a.apellido, a.dni,
+            COALESCE(b.asistencias, 0)::int AS asistencias,
+            COALESCE(b.faltas, 0)::int AS faltas,
+            CASE
+              WHEN COALESCE(b.asistencias, 0) + COALESCE(b.faltas, 0) > 0
+              THEN ROUND(
+                (COALESCE(b.asistencias, 0)::numeric * 100)
+                / (COALESCE(b.asistencias, 0) + COALESCE(b.faltas, 0)),
+                0
+              )
+              ELSE 0
+            END AS porcentaje
+       FROM alumnos a
+       LEFT JOIN base b ON b.alumno_id = a.id
+      WHERE a.sucursal_id = $1
+        AND a.activo IS DISTINCT FROM false
+        AND COALESCE(b.asistencias, 0) > 0
+      ORDER BY asistencias DESC, faltas ASC, a.apellido ASC, a.nombre ASC`,
+    [sucursalId, like]
+  );
+  return rows.map((r, i) => ({
+    posicion: i + 1,
+    alumnoId: r.id,
+    nombre: r.nombre,
+    apellido: r.apellido,
+    dni: r.dni || '',
+    asistencias: Number(r.asistencias) || 0,
+    faltas: Number(r.faltas) || 0,
+    porcentaje: Number(r.porcentaje) || 0,
+  }));
+}
+
+async function resumenAnualAlumno(db, alumno, anio) {
+  const like = `${anio}-%`;
+  const { rows: tot } = await db.query(
+    `SELECT
+        COUNT(DISTINCT (asi.turno_id, asi.semana)) FILTER (WHERE asi.estado = 'asistio') AS asistencias,
+        COUNT(DISTINCT (asi.turno_id, asi.semana)) FILTER (WHERE asi.estado = 'no_asistio') AS faltas
+       FROM asistencias asi
+       JOIN turnos t ON t.id = asi.turno_id AND t.sucursal_id = $1
+      WHERE asi.alumno_id = $2
+        AND asi.semana LIKE $3
+        AND asi.estado IN ('asistio', 'no_asistio')`,
+    [alumno.sucursal_id, alumno.id, like]
+  );
+  const asistencias = Number(tot[0]?.asistencias) || 0;
+  const faltas = Number(tot[0]?.faltas) || 0;
+  const totalMarcadas = asistencias + faltas;
+  const porcentaje = totalMarcadas > 0 ? Math.round((asistencias * 100) / totalMarcadas) : 0;
+
+  const { rows: detalle } = await db.query(
+    `SELECT asi.semana, asi.turno_id, t.dia_semana, asi.estado
+       FROM asistencias asi
+       JOIN turnos t ON t.id = asi.turno_id AND t.sucursal_id = $1
+      WHERE asi.alumno_id = $2
+        AND asi.semana LIKE $3
+        AND asi.estado IN ('asistio', 'no_asistio')`,
+    [alumno.sucursal_id, alumno.id, like]
+  );
+  const mesesDistinct = new Map();
+  for (let m = 1; m <= 12; m++) mesesDistinct.set(m, { mes: m, asistencias: new Set(), faltas: new Set() });
+  for (const r of detalle) {
+    const fecha = getFechaFromSemanaYDia(r.semana, r.dia_semana);
+    const mes = Number(String(fecha).slice(5, 7));
+    if (!mesesDistinct.has(mes)) continue;
+    const key = `${r.turno_id}|${r.semana}`;
+    const slot = mesesDistinct.get(mes);
+    if (r.estado === 'asistio') slot.asistencias.add(key);
+    else slot.faltas.add(key);
+  }
+  const meses = [...mesesDistinct.values()].map((m) => ({
+    mes: m.mes,
+    asistencias: m.asistencias.size,
+    faltas: m.faltas.size,
+  }));
+
+  const ranking = await rankingAnualSucursal(db, alumno.sucursal_id, anio);
+  const yo = ranking.find((r) => r.alumnoId === alumno.id);
+  const totalEnRanking = ranking.length;
+
+  return {
+    anio,
+    nombre: alumno.nombre,
+    apellido: alumno.apellido,
+    asistencias,
+    faltas,
+    porcentaje,
+    posicion: yo?.posicion || null,
+    totalEnRanking,
+    meses,
+    frase:
+      asistencias <= 0
+        ? 'Este año todavía no registramos asistencias tuyas. ¡Arrancá cuando quieras!'
+        : posicionTextoResumen(yo?.posicion, totalEnRanking, asistencias),
+  };
+}
+
+function posicionTextoResumen(posicion, total, asistencias) {
+  if (!posicion) return `Fuiste a ${asistencias} clases este año. ¡Qué lindo recorrido!`;
+  if (posicion === 1) return `¡Sos la N°1 en asistencias del año con ${asistencias} clases!`;
+  if (posicion <= 3) return `Estás en el top 3 del año (puesto ${posicion} de ${total}) con ${asistencias} clases.`;
+  if (posicion <= 10) return `Estás en el top 10 del año (puesto ${posicion} de ${total}) con ${asistencias} clases.`;
+  return `Fuiste a ${asistencias} clases y estás en el puesto ${posicion} de ${total}. ¡Gran año!`;
+}
+
+app.get('/api/ranking-anual', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const sid = req.user?.sucursalId;
+    if (!sid) return res.status(401).json({ error: 'No autorizado' });
+    if (!(await esSucursalSavia(db, sid))) {
+      return res.status(404).json({ error: 'Ranking disponible solo en Savia.' });
+    }
+    const anio = anioResumenFromQuery(req.query.anio);
+    const ranking = await rankingAnualSucursal(db, sid, anio);
+    const topAsistencias = ranking[0]?.asistencias || 0;
+    res.json({
+      anio,
+      ranking,
+      contadores: {
+        alumnosConAsistencia: ranking.length,
+        topAsistencias,
+        totalAsistencias: ranking.reduce((acc, r) => acc + r.asistencias, 0),
+      },
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/alumno-portal/resumen-anual', async (req, res) => {
+  try {
+    const db = await getPool();
+    if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
+    const token = (req.query.token || '').toString().trim();
+    const dni = (req.query.dni || '').toString().trim();
+    const sucursalId = (req.query.sucursalId || '').toString().trim();
+    const resolved = await resolveAlumnoPortal(db, { token, dni, sucursalId });
+    if (resolved.error) return res.status(resolved.error).json({ error: resolved.message });
+    const alumno = resolved.alumno;
+    if (!(await esSucursalSavia(db, alumno.sucursal_id))) {
+      return res.json({ visible: false, resumen: null });
+    }
+    if (!alumnoVeResumenAnual(alumno.dni)) {
+      return res.json({ visible: false, resumen: null });
+    }
+    const anio = anioResumenFromQuery(req.query.anio);
+    const resumen = await resumenAnualAlumno(db, alumno, anio);
+    res.json({ visible: true, resumen });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/alumno-portal/push-vapid-public', (req, res) => {
   if (!VAPID_PUBLIC) return res.status(503).json({ error: 'Notificaciones push no configuradas' });
   res.json({ vapidPublicKey: VAPID_PUBLIC });

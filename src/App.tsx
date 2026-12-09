@@ -98,6 +98,7 @@ import FichasSalud from './pages/FichasSalud';
 import Hoy from './pages/Hoy';
 import EventoCierre from './pages/EventoCierre';
 import EventoInvitar from './pages/EventoInvitar';
+import RankingAnual from './pages/RankingAnual';
 import Profesores from './pages/Profesores';
 import HorasProfes from './pages/HorasProfes';
 import Actividades from './pages/Actividades';
@@ -340,6 +341,16 @@ function App() {
               <ProtectedSucursalRoute>
                 <Layout>
                   <EventoCierre />
+                </Layout>
+              </ProtectedSucursalRoute>
+            }
+          />
+          <Route
+            path="/ranking-anual"
+            element={
+              <ProtectedSucursalRoute>
+                <Layout>
+                  <RankingAnual />
                 </Layout>
               </ProtectedSucursalRoute>
             }

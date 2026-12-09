@@ -68,6 +68,7 @@ export function isEstudioAppPath(pathname?: string, search?: string): boolean {
     path.startsWith('/calendario') ||
     path.startsWith('/hoy') ||
     path.startsWith('/evento-cierre') ||
+    path.startsWith('/ranking-anual') ||
     path.startsWith('/alumnos') ||
     path.startsWith('/fichas') ||
     path.startsWith('/pagos') ||

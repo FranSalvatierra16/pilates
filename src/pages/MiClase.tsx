@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Calendar, UserPlus, UserMinus, Loader2, History, Sparkles, LogOut, ArrowLeft, RefreshCw, CheckCircle2, User, Lock, HeartPulse, ChevronRight, Waves, MapPin, Clock } from 'lucide-react';
+import { Calendar, UserPlus, UserMinus, Loader2, History, Sparkles, LogOut, ArrowLeft, RefreshCw, CheckCircle2, User, Lock, HeartPulse, ChevronRight, Waves, MapPin, Clock, Trophy } from 'lucide-react';
 import EventoCountdown, { eventoInscripcionesAbiertasCliente } from '../components/EventoCountdown';
 import EventoPagoTransferencia from '../components/EventoPagoTransferencia';
 import { DIAS_SEMANA } from '../types';
@@ -295,7 +295,7 @@ const MiClase = () => {
   const [actioning, setActioning] = useState<string | null>(null);
   const [filtroDia, setFiltroDia] = useState<number | null>(null);
   const [filtroHorario, setFiltroHorario] = useState<'todos' | 'manana' | 'tarde'>('todos');
-  const [seccionActiva, setSeccionActiva] = useState<'inicio' | 'clases' | 'perfil' | 'evento'>('inicio');
+  const [seccionActiva, setSeccionActiva] = useState<'inicio' | 'clases' | 'perfil' | 'evento' | 'resumen'>('inicio');
   const [ficha, setFicha] = useState<FichaSalud>(() => fichaVacia());
   const [fichaAbierta, setFichaAbierta] = useState(false);
   const [guardandoFicha, setGuardandoFicha] = useState(false);
@@ -322,6 +322,18 @@ const MiClase = () => {
     senaPagada: boolean;
   } | null>(null);
   const [anotandoEvento, setAnotandoEvento] = useState(false);
+  const [resumenAnual, setResumenAnual] = useState<{
+    anio: number;
+    nombre: string;
+    apellido: string;
+    asistencias: number;
+    faltas: number;
+    porcentaje: number;
+    posicion: number | null;
+    totalEnRanking: number;
+    meses: Array<{ mes: number; asistencias: number; faltas: number }>;
+    frase: string;
+  } | null>(null);
   const [dniInput, setDniInput] = useState('');
   const [sucursales, setSucursales] = useState<SucursalOption[]>([]);
   const [enviandoDni, setEnviandoDni] = useState(false);
@@ -683,11 +695,13 @@ const MiClase = () => {
 
   useEffect(() => {
     if (seccionActiva === 'evento' && !eventoCierre) setSeccionActiva('inicio');
-  }, [seccionActiva, eventoCierre]);
+    if (seccionActiva === 'resumen' && !resumenAnual) setSeccionActiva('inicio');
+  }, [seccionActiva, eventoCierre, resumenAnual]);
 
   useEffect(() => {
     if (!portalAuth || !data) {
       setEventoCierre(null);
+      setResumenAnual(null);
       return;
     }
     let cancelled = false;
@@ -698,12 +712,24 @@ const MiClase = () => {
           portalAuth.type === 'token'
             ? `token=${encodeURIComponent(portalAuth.token)}`
             : `dni=${encodeURIComponent(portalAuth.dni)}&sucursalId=${encodeURIComponent(portalAuth.sucursalId)}`;
-        const res = await fetch(`${base}/api/alumno-portal/evento-cierre?${q}`);
-        const json = await res.json().catch(() => ({}));
-        if (cancelled || !res.ok) return;
-        setEventoCierre(json.visible && json.evento ? json.evento : null);
+        const [eventoRes, resumenRes] = await Promise.all([
+          fetch(`${base}/api/alumno-portal/evento-cierre?${q}`),
+          fetch(`${base}/api/alumno-portal/resumen-anual?${q}&anio=2026`),
+        ]);
+        const eventoJson = await eventoRes.json().catch(() => ({}));
+        const resumenJson = await resumenRes.json().catch(() => ({}));
+        if (cancelled) return;
+        if (eventoRes.ok) {
+          setEventoCierre(eventoJson.visible && eventoJson.evento ? eventoJson.evento : null);
+        }
+        if (resumenRes.ok) {
+          setResumenAnual(resumenJson.visible && resumenJson.resumen ? resumenJson.resumen : null);
+        }
       } catch {
-        if (!cancelled) setEventoCierre(null);
+        if (!cancelled) {
+          setEventoCierre(null);
+          setResumenAnual(null);
+        }
       }
     })();
     return () => {
@@ -1159,6 +1185,7 @@ const MiClase = () => {
     setFiltroHorario('todos');
     setSeccionActiva('inicio');
     setEventoCierre(null);
+    setResumenAnual(null);
     setLoading(false);
     notifPromptHandledRef.current = false;
 
@@ -1657,6 +1684,33 @@ const MiClase = () => {
                     </div>
                   </button>
                 )}
+
+                {resumenAnual && (
+                  <button
+                    type="button"
+                    onClick={() => setSeccionActiva('resumen')}
+                    className={`w-full text-left p-5 touch-manipulation transition-transform active:scale-[0.98] ${cardCls} hover:border-savia-terra/40`}
+                  >
+                    <div className="flex items-start gap-4">
+                      <div
+                        className={`flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-2xl ${
+                          isSavia ? 'bg-savia-terra text-white' : 'bg-amber-600 text-white'
+                        }`}
+                      >
+                        <Trophy className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className={`text-lg font-semibold ${ink}`}>Tu año {resumenAnual.anio}</p>
+                        <p className={`text-sm mt-1 leading-snug ${muted}`}>
+                          {resumenAnual.asistencias} clases ·{' '}
+                          {resumenAnual.posicion
+                            ? `Puesto #${resumenAnual.posicion}`
+                            : 'Tu resumen personal'}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                )}
               </div>
             </div>
           ) : seccionActiva === 'evento' && eventoCierre ? (
@@ -1710,6 +1764,102 @@ const MiClase = () => {
                   </div>
 
                   {bloqueAccionesEvento}
+                </div>
+              </article>
+            </>
+          ) : seccionActiva === 'resumen' && resumenAnual ? (
+            <>
+              <button
+                type="button"
+                onClick={irInicio}
+                className={`inline-flex items-center gap-1.5 text-sm font-medium mb-4 touch-manipulation ${
+                  isSavia ? 'text-savia-terra hover:text-savia-terraDeep' : 'text-primary-600'
+                }`}
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Volver al inicio
+              </button>
+              <article className={`${cardCls} p-5 text-left animate-savia-fade-up space-y-4`}>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-savia-terra text-white">
+                    <Trophy className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h1 className="font-saviaDisplay text-2xl text-savia-ink tracking-tight">
+                      Tu año {resumenAnual.anio}
+                    </h1>
+                    <p className="text-sm text-savia-muted">Resumen de tu recorrido en Savia</p>
+                  </div>
+                </div>
+
+                <p className="text-sm leading-relaxed text-savia-ink">{resumenAnual.frase}</p>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { label: 'Asistencias', value: resumenAnual.asistencias },
+                    { label: 'Faltas', value: resumenAnual.faltas },
+                    { label: '% ok', value: `${resumenAnual.porcentaje}%` },
+                  ].map((c) => (
+                    <div key={c.label} className="rounded-2xl bg-savia-creamDeep/70 px-2 py-3 text-center">
+                      <p className="text-xl font-semibold tabular-nums text-savia-ink">{c.value}</p>
+                      <p className="text-[10px] uppercase tracking-wide text-savia-muted mt-1">{c.label}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {resumenAnual.posicion ? (
+                  <div className="rounded-2xl border border-savia-sandSoft bg-white/70 px-4 py-3 text-sm text-savia-ink">
+                    Estás en el puesto{' '}
+                    <span className="font-semibold text-savia-terra">#{resumenAnual.posicion}</span>
+                    {resumenAnual.totalEnRanking
+                      ? ` de ${resumenAnual.totalEnRanking} alumnas con asistencia este año.`
+                      : '.'}
+                  </div>
+                ) : null}
+
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted mb-2">
+                    Mes a mes
+                  </p>
+                  <div className="space-y-1.5">
+                    {resumenAnual.meses
+                      .filter((m) => m.asistencias > 0 || m.faltas > 0)
+                      .map((m) => {
+                        const max = Math.max(
+                          ...resumenAnual.meses.map((x) => x.asistencias),
+                          1
+                        );
+                        const nombres = [
+                          '',
+                          'Ene',
+                          'Feb',
+                          'Mar',
+                          'Abr',
+                          'May',
+                          'Jun',
+                          'Jul',
+                          'Ago',
+                          'Sep',
+                          'Oct',
+                          'Nov',
+                          'Dic',
+                        ];
+                        return (
+                          <div key={m.mes} className="flex items-center gap-2 text-xs">
+                            <span className="w-8 text-savia-muted">{nombres[m.mes]}</span>
+                            <div className="flex-1 h-2 rounded-full bg-savia-creamDeep overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-savia-terra"
+                                style={{ width: `${Math.round((m.asistencias / max) * 100)}%` }}
+                              />
+                            </div>
+                            <span className="w-8 text-right tabular-nums text-savia-ink">
+                              {m.asistencias}
+                            </span>
+                          </div>
+                        );
+                      })}
+                  </div>
                 </div>
               </article>
             </>

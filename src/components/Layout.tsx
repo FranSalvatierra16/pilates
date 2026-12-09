@@ -20,6 +20,7 @@ import {
   HeartPulse,
   ListChecks,
   Waves,
+  Trophy,
 } from 'lucide-react';
 import type { NotificacionItem } from '../pages/Notificaciones';
 
@@ -168,6 +169,7 @@ const Layout = ({ children }: LayoutProps) => {
     ];
     if (esSavia) {
       base.push({ path: '/evento-cierre', label: 'Evento', icon: Waves });
+      base.push({ path: '/ranking-anual', label: 'Ranking', icon: Trophy });
     }
     base.push(
       { path: '/acceso', label: 'Acceso', icon: DoorOpen },

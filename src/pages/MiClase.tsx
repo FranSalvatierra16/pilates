@@ -1987,7 +1987,25 @@ const MiClase = () => {
                       </div>
                     </div>
 
-                    <p className="text-sm leading-relaxed text-savia-ink">{resumenAnual.frase}</p>
+                    {resumenAnual.enTop10 && resumenAnual.posicion ? (
+                      <div className="rounded-2xl bg-gradient-to-br from-savia-terra to-savia-terra/85 px-4 py-4 text-white shadow-sm">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/75">
+                          {resumenAnual.posicion === 1
+                            ? 'Campeona del año'
+                            : resumenAnual.posicion <= 3
+                              ? 'Podio · top 3'
+                              : 'Top 10 de asistencias'}
+                        </p>
+                        <p className="mt-1 font-saviaDisplay text-3xl tracking-tight">
+                          #{resumenAnual.posicion}
+                        </p>
+                        <p className="mt-2 text-sm leading-relaxed text-white/95">
+                          {resumenAnual.frase}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-sm leading-relaxed text-savia-ink">{resumenAnual.frase}</p>
+                    )}
 
                     <div className="grid grid-cols-3 gap-2">
                       {[
@@ -2003,16 +2021,6 @@ const MiClase = () => {
                         </div>
                       ))}
                     </div>
-
-                    {resumenAnual.enTop10 && resumenAnual.posicion ? (
-                      <div className="rounded-2xl border border-savia-sandSoft bg-white/70 px-4 py-3 text-sm text-savia-ink">
-                        ¡Estás en el{' '}
-                        <span className="font-semibold text-savia-terra">
-                          top 10 · puesto #{resumenAnual.posicion}
-                        </span>
-                        !
-                      </div>
-                    ) : null}
 
                     <button
                       type="button"

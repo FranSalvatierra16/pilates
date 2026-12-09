@@ -5306,12 +5306,15 @@ function fraseResumenAnual(posicionTop10, asistencias) {
     return `Fuiste a ${asistencias} clases este año. ¡Qué lindo recorrido!`;
   }
   if (posicionTop10 === 1) {
-    return `¡Sos la N°1 del top 10 de asistencias con ${asistencias} clases!`;
+    return `¡Lo lograste! Sos la persona que más asistió este año en Savia, con ${asistencias} clases. Un año para enmarcar.`;
   }
-  if (posicionTop10 <= 3) {
-    return `¡Estás en el top 3! Puesto #${posicionTop10} con ${asistencias} clases.`;
+  if (posicionTop10 === 2) {
+    return `¡Increíble! Quedaste 2ª en el ranking de asistencias con ${asistencias} clases. Estuviste a un paso del podio máximo.`;
   }
-  return `¡Estás en el top 10! Puesto #${posicionTop10} con ${asistencias} clases.`;
+  if (posicionTop10 === 3) {
+    return `¡Podio! Entraste al top 3 con ${asistencias} clases. De las más constantes de Savia este año.`;
+  }
+  return `¡Entraste al top 10! Puesto #${posicionTop10} con ${asistencias} clases. Estuviste entre las que más vinieron a Savia.`;
 }
 
 app.get('/api/ranking-anual', async (req, res) => {

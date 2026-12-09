@@ -329,11 +329,30 @@ const MiClase = () => {
     asistencias: number;
     faltas: number;
     porcentaje: number;
+    enTop10: boolean;
     posicion: number | null;
-    totalEnRanking: number;
-    meses: Array<{ mes: number; asistencias: number; faltas: number }>;
+    top10: Array<{
+      posicion: number;
+      nombre: string;
+      apellido: string;
+      asistencias: number;
+      sosVos: boolean;
+    }>;
+    meses: Array<{
+      mes: number;
+      asistencias: number;
+      faltas: number;
+      clases: Array<{
+        fecha: string;
+        hora: string;
+        titulo: string;
+        diaSemana: number;
+        estado: string;
+      }>;
+    }>;
     frase: string;
   } | null>(null);
+  const [resumenMesAbierto, setResumenMesAbierto] = useState<number | null>(null);
   const [dniInput, setDniInput] = useState('');
   const [sucursales, setSucursales] = useState<SucursalOption[]>([]);
   const [enviandoDni, setEnviandoDni] = useState(false);
@@ -696,6 +715,7 @@ const MiClase = () => {
   useEffect(() => {
     if (seccionActiva === 'evento' && !eventoCierre) setSeccionActiva('inicio');
     if (seccionActiva === 'resumen' && !resumenAnual) setSeccionActiva('inicio');
+    if (seccionActiva !== 'resumen') setResumenMesAbierto(null);
   }, [seccionActiva, eventoCierre, resumenAnual]);
 
   useEffect(() => {
@@ -1186,6 +1206,7 @@ const MiClase = () => {
     setSeccionActiva('inicio');
     setEventoCierre(null);
     setResumenAnual(null);
+    setResumenMesAbierto(null);
     setLoading(false);
     notifPromptHandledRef.current = false;
 
@@ -1702,10 +1723,10 @@ const MiClase = () => {
                       <div className="min-w-0 flex-1">
                         <p className={`text-lg font-semibold ${ink}`}>Tu año {resumenAnual.anio}</p>
                         <p className={`text-sm mt-1 leading-snug ${muted}`}>
-                          {resumenAnual.asistencias} clases ·{' '}
-                          {resumenAnual.posicion
-                            ? `Puesto #${resumenAnual.posicion}`
-                            : 'Tu resumen personal'}
+                          {resumenAnual.asistencias} clases
+                          {resumenAnual.enTop10 && resumenAnual.posicion
+                            ? ` · Top 10 #${resumenAnual.posicion}`
+                            : ' · Tu resumen personal'}
                         </p>
                       </div>
                     </div>
@@ -1768,101 +1789,237 @@ const MiClase = () => {
               </article>
             </>
           ) : seccionActiva === 'resumen' && resumenAnual ? (
-            <>
-              <button
-                type="button"
-                onClick={irInicio}
-                className={`inline-flex items-center gap-1.5 text-sm font-medium mb-4 touch-manipulation ${
-                  isSavia ? 'text-savia-terra hover:text-savia-terraDeep' : 'text-primary-600'
-                }`}
-              >
-                <ArrowLeft className="w-4 h-4" />
-                Volver al inicio
-              </button>
-              <article className={`${cardCls} p-5 text-left animate-savia-fade-up space-y-4`}>
-                <div className="flex items-center gap-3">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-savia-terra text-white">
-                    <Trophy className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h1 className="font-saviaDisplay text-2xl text-savia-ink tracking-tight">
-                      Tu año {resumenAnual.anio}
-                    </h1>
-                    <p className="text-sm text-savia-muted">Resumen de tu recorrido en Savia</p>
-                  </div>
-                </div>
+            (() => {
+              const nombresMes = [
+                '',
+                'Enero',
+                'Febrero',
+                'Marzo',
+                'Abril',
+                'Mayo',
+                'Junio',
+                'Julio',
+                'Agosto',
+                'Septiembre',
+                'Octubre',
+                'Noviembre',
+                'Diciembre',
+              ];
+              const cortosMes = [
+                '',
+                'Ene',
+                'Feb',
+                'Mar',
+                'Abr',
+                'May',
+                'Jun',
+                'Jul',
+                'Ago',
+                'Sep',
+                'Oct',
+                'Nov',
+                'Dic',
+              ];
+              const diasCortos = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+              const mesDetalle =
+                resumenMesAbierto != null
+                  ? resumenAnual.meses.find((m) => m.mes === resumenMesAbierto) || null
+                  : null;
+              const maxMes = Math.max(...resumenAnual.meses.map((x) => x.asistencias), 1);
 
-                <p className="text-sm leading-relaxed text-savia-ink">{resumenAnual.frase}</p>
+              if (mesDetalle) {
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setResumenMesAbierto(null)}
+                      className={`inline-flex items-center gap-1.5 text-sm font-medium mb-4 touch-manipulation ${
+                        isSavia ? 'text-savia-terra hover:text-savia-terraDeep' : 'text-primary-600'
+                      }`}
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      Volver al año
+                    </button>
+                    <article className={`${cardCls} p-5 text-left animate-savia-fade-up space-y-4`}>
+                      <h1 className="font-saviaDisplay text-2xl text-savia-ink tracking-tight">
+                        {nombresMes[mesDetalle.mes]} {resumenAnual.anio}
+                      </h1>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-2xl bg-savia-creamDeep/70 px-3 py-3 text-center">
+                          <p className="text-xl font-semibold tabular-nums text-savia-ink">
+                            {mesDetalle.asistencias}
+                          </p>
+                          <p className="text-[10px] uppercase tracking-wide text-savia-muted mt-1">
+                            Asistencias
+                          </p>
+                        </div>
+                        <div className="rounded-2xl bg-savia-creamDeep/70 px-3 py-3 text-center">
+                          <p className="text-xl font-semibold tabular-nums text-savia-ink">
+                            {mesDetalle.faltas}
+                          </p>
+                          <p className="text-[10px] uppercase tracking-wide text-savia-muted mt-1">
+                            Faltas
+                          </p>
+                        </div>
+                      </div>
+                      <ul className="space-y-2">
+                        {(mesDetalle.clases || []).length === 0 ? (
+                          <li className="text-sm text-savia-muted">No hay clases marcadas este mes.</li>
+                        ) : (
+                          (mesDetalle.clases || []).map((c, idx) => (
+                            <li
+                              key={`${c.fecha}-${c.hora}-${idx}`}
+                              className="rounded-2xl border border-savia-sandSoft bg-white/70 px-3 py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-savia-ink truncate">
+                                  {c.titulo}
+                                </p>
+                                <p className="text-xs text-savia-muted mt-0.5">
+                                  {diasCortos[c.diaSemana] || ''} {c.fecha.slice(8, 10)}/
+                                  {c.fecha.slice(5, 7)} · {c.hora}
+                                </p>
+                              </div>
+                              <span
+                                className={`text-xs font-semibold rounded-full px-2.5 py-1 flex-shrink-0 ${
+                                  c.estado === 'asistio'
+                                    ? 'bg-savia-oliveSoft text-savia-oliveDeep'
+                                    : 'bg-amber-100 text-amber-950'
+                                }`}
+                              >
+                                {c.estado === 'asistio' ? 'Asistió' : 'Falta'}
+                              </span>
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                    </article>
+                  </>
+                );
+              }
 
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { label: 'Asistencias', value: resumenAnual.asistencias },
-                    { label: 'Faltas', value: resumenAnual.faltas },
-                    { label: '% ok', value: `${resumenAnual.porcentaje}%` },
-                  ].map((c) => (
-                    <div key={c.label} className="rounded-2xl bg-savia-creamDeep/70 px-2 py-3 text-center">
-                      <p className="text-xl font-semibold tabular-nums text-savia-ink">{c.value}</p>
-                      <p className="text-[10px] uppercase tracking-wide text-savia-muted mt-1">{c.label}</p>
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={irInicio}
+                    className={`inline-flex items-center gap-1.5 text-sm font-medium mb-4 touch-manipulation ${
+                      isSavia ? 'text-savia-terra hover:text-savia-terraDeep' : 'text-primary-600'
+                    }`}
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    Volver al inicio
+                  </button>
+                  <article className={`${cardCls} p-5 text-left animate-savia-fade-up space-y-4`}>
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-savia-terra text-white">
+                        <Trophy className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h1 className="font-saviaDisplay text-2xl text-savia-ink tracking-tight">
+                          Tu año {resumenAnual.anio}
+                        </h1>
+                        <p className="text-sm text-savia-muted">Resumen de tu recorrido en Savia</p>
+                      </div>
                     </div>
-                  ))}
-                </div>
 
-                {resumenAnual.posicion ? (
-                  <div className="rounded-2xl border border-savia-sandSoft bg-white/70 px-4 py-3 text-sm text-savia-ink">
-                    Estás en el puesto{' '}
-                    <span className="font-semibold text-savia-terra">#{resumenAnual.posicion}</span>
-                    {resumenAnual.totalEnRanking
-                      ? ` de ${resumenAnual.totalEnRanking} alumnas con asistencia este año.`
-                      : '.'}
-                  </div>
-                ) : null}
+                    <p className="text-sm leading-relaxed text-savia-ink">{resumenAnual.frase}</p>
 
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted mb-2">
-                    Mes a mes
-                  </p>
-                  <div className="space-y-1.5">
-                    {resumenAnual.meses
-                      .filter((m) => m.asistencias > 0 || m.faltas > 0)
-                      .map((m) => {
-                        const max = Math.max(
-                          ...resumenAnual.meses.map((x) => x.asistencias),
-                          1
-                        );
-                        const nombres = [
-                          '',
-                          'Ene',
-                          'Feb',
-                          'Mar',
-                          'Abr',
-                          'May',
-                          'Jun',
-                          'Jul',
-                          'Ago',
-                          'Sep',
-                          'Oct',
-                          'Nov',
-                          'Dic',
-                        ];
-                        return (
-                          <div key={m.mes} className="flex items-center gap-2 text-xs">
-                            <span className="w-8 text-savia-muted">{nombres[m.mes]}</span>
-                            <div className="flex-1 h-2 rounded-full bg-savia-creamDeep overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-savia-terra"
-                                style={{ width: `${Math.round((m.asistencias / max) * 100)}%` }}
-                              />
-                            </div>
-                            <span className="w-8 text-right tabular-nums text-savia-ink">
-                              {m.asistencias}
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { label: 'Asistencias', value: resumenAnual.asistencias },
+                        { label: 'Faltas', value: resumenAnual.faltas },
+                        { label: '% ok', value: `${resumenAnual.porcentaje}%` },
+                      ].map((c) => (
+                        <div key={c.label} className="rounded-2xl bg-savia-creamDeep/70 px-2 py-3 text-center">
+                          <p className="text-xl font-semibold tabular-nums text-savia-ink">{c.value}</p>
+                          <p className="text-[10px] uppercase tracking-wide text-savia-muted mt-1">
+                            {c.label}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {resumenAnual.enTop10 && resumenAnual.posicion ? (
+                      <div className="rounded-2xl border border-savia-sandSoft bg-white/70 px-4 py-3 text-sm text-savia-ink">
+                        ¡Estás en el{' '}
+                        <span className="font-semibold text-savia-terra">
+                          top 10 · puesto #{resumenAnual.posicion}
+                        </span>
+                        !
+                      </div>
+                    ) : null}
+
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted mb-2">
+                        Top 10 del año
+                      </p>
+                      <ul className="space-y-1.5">
+                        {(resumenAnual.top10 || []).map((a) => (
+                          <li
+                            key={`${a.posicion}-${a.apellido}-${a.nombre}`}
+                            className={`rounded-2xl px-3 py-2 flex items-center gap-3 text-sm ${
+                              a.sosVos
+                                ? 'bg-savia-terraSoft/60 border border-savia-terra/30'
+                                : 'bg-savia-creamDeep/50'
+                            }`}
+                          >
+                            <span
+                              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold flex-shrink-0 ${
+                                a.posicion <= 3
+                                  ? 'bg-savia-terra text-white'
+                                  : 'bg-white text-savia-ink'
+                              }`}
+                            >
+                              {a.posicion}
                             </span>
-                          </div>
-                        );
-                      })}
-                  </div>
-                </div>
-              </article>
-            </>
+                            <span className="min-w-0 flex-1 truncate text-savia-ink">
+                              {a.apellido}, {a.nombre}
+                              {a.sosVos ? ' · vos' : ''}
+                            </span>
+                            <span className="tabular-nums text-savia-muted flex-shrink-0">
+                              {a.asistencias}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-savia-muted mb-2">
+                        Mes a mes · tocá para ver
+                      </p>
+                      <div className="space-y-1.5">
+                        {resumenAnual.meses
+                          .filter((m) => m.asistencias > 0 || m.faltas > 0)
+                          .map((m) => (
+                            <button
+                              key={m.mes}
+                              type="button"
+                              onClick={() => setResumenMesAbierto(m.mes)}
+                              className="w-full flex items-center gap-2 text-xs touch-manipulation rounded-xl px-1 py-1.5 hover:bg-savia-creamDeep/60"
+                            >
+                              <span className="w-8 text-left text-savia-muted">{cortosMes[m.mes]}</span>
+                              <div className="flex-1 h-2 rounded-full bg-savia-creamDeep overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-savia-terra"
+                                  style={{
+                                    width: `${Math.round((m.asistencias / maxMes) * 100)}%`,
+                                  }}
+                                />
+                              </div>
+                              <span className="w-8 text-right tabular-nums text-savia-ink">
+                                {m.asistencias}
+                              </span>
+                              <ChevronRight className="w-3.5 h-3.5 text-savia-muted flex-shrink-0" />
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  </article>
+                </>
+              );
+            })()
           ) : seccionActiva === 'perfil' ? (
             <>
               <button

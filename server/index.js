@@ -5228,7 +5228,7 @@ async function resumenAnualAlumno(db, alumno, anio) {
   const porcentaje = totalMarcadas > 0 ? Math.round((asistencias * 100) / totalMarcadas) : 0;
 
   const { rows: detalle } = await db.query(
-    `SELECT asi.semana, asi.turno_id, t.dia_semana, asi.estado
+    `SELECT asi.semana, asi.turno_id, t.dia_semana, t.hora, t.titulo, asi.estado
        FROM asistencias asi
        JOIN turnos t ON t.id = asi.turno_id AND t.sucursal_id = $1
       WHERE asi.alumno_id = $2
@@ -5236,8 +5236,13 @@ async function resumenAnualAlumno(db, alumno, anio) {
         AND asi.estado IN ('asistio', 'no_asistio')`,
     [alumno.sucursal_id, alumno.id, like]
   );
+
   const mesesDistinct = new Map();
-  for (let m = 1; m <= 12; m++) mesesDistinct.set(m, { mes: m, asistencias: new Set(), faltas: new Set() });
+  const clasesPorMes = new Map();
+  for (let m = 1; m <= 12; m++) {
+    mesesDistinct.set(m, { mes: m, asistencias: new Set(), faltas: new Set() });
+    clasesPorMes.set(m, new Map());
+  }
   for (const r of detalle) {
     const fecha = getFechaFromSemanaYDia(r.semana, r.dia_semana);
     const mes = Number(String(fecha).slice(5, 7));
@@ -5246,16 +5251,37 @@ async function resumenAnualAlumno(db, alumno, anio) {
     const slot = mesesDistinct.get(mes);
     if (r.estado === 'asistio') slot.asistencias.add(key);
     else slot.faltas.add(key);
+
+    const clasesMes = clasesPorMes.get(mes);
+    if (!clasesMes.has(key)) {
+      clasesMes.set(key, {
+        fecha,
+        hora: r.hora || '',
+        titulo: r.titulo || 'Clase',
+        diaSemana: r.dia_semana,
+        estado: r.estado,
+      });
+    }
   }
   const meses = [...mesesDistinct.values()].map((m) => ({
     mes: m.mes,
     asistencias: m.asistencias.size,
     faltas: m.faltas.size,
+    clases: [...(clasesPorMes.get(m.mes)?.values() || [])].sort((a, b) =>
+      String(a.fecha).localeCompare(String(b.fecha))
+    ),
   }));
 
   const ranking = await rankingAnualSucursal(db, alumno.sucursal_id, anio);
   const yo = ranking.find((r) => r.alumnoId === alumno.id);
-  const totalEnRanking = ranking.length;
+  const enTop10 = !!(yo?.posicion && yo.posicion <= 10);
+  const top10 = ranking.slice(0, 10).map((r) => ({
+    posicion: r.posicion,
+    nombre: r.nombre,
+    apellido: r.apellido,
+    asistencias: r.asistencias,
+    sosVos: r.alumnoId === alumno.id,
+  }));
 
   return {
     anio,
@@ -5264,22 +5290,28 @@ async function resumenAnualAlumno(db, alumno, anio) {
     asistencias,
     faltas,
     porcentaje,
-    posicion: yo?.posicion || null,
-    totalEnRanking,
+    enTop10,
+    posicion: enTop10 ? yo.posicion : null,
+    top10,
     meses,
     frase:
       asistencias <= 0
         ? 'Este año todavía no registramos asistencias tuyas. ¡Arrancá cuando quieras!'
-        : posicionTextoResumen(yo?.posicion, totalEnRanking, asistencias),
+        : fraseResumenAnual(enTop10 ? yo.posicion : null, asistencias),
   };
 }
 
-function posicionTextoResumen(posicion, total, asistencias) {
-  if (!posicion) return `Fuiste a ${asistencias} clases este año. ¡Qué lindo recorrido!`;
-  if (posicion === 1) return `¡Sos la N°1 en asistencias del año con ${asistencias} clases!`;
-  if (posicion <= 3) return `Estás en el top 3 del año (puesto ${posicion} de ${total}) con ${asistencias} clases.`;
-  if (posicion <= 10) return `Estás en el top 10 del año (puesto ${posicion} de ${total}) con ${asistencias} clases.`;
-  return `Fuiste a ${asistencias} clases y estás en el puesto ${posicion} de ${total}. ¡Gran año!`;
+function fraseResumenAnual(posicionTop10, asistencias) {
+  if (!posicionTop10) {
+    return `Fuiste a ${asistencias} clases este año. ¡Qué lindo recorrido!`;
+  }
+  if (posicionTop10 === 1) {
+    return `¡Sos la N°1 del top 10 de asistencias con ${asistencias} clases!`;
+  }
+  if (posicionTop10 <= 3) {
+    return `¡Estás en el top 3! Puesto #${posicionTop10} con ${asistencias} clases.`;
+  }
+  return `¡Estás en el top 10! Puesto #${posicionTop10} con ${asistencias} clases.`;
 }
 
 app.get('/api/ranking-anual', async (req, res) => {

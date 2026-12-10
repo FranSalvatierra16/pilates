@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080, initial-scale=1" />
+  <title>Savia · Top 3</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 1080px; height: 1920px; overflow: hidden; }
+    .story {
+      width: 1080px;
+      height: 1920px;
+      position: relative;
+      background: #f3ebe2;
+      color: #6b4f3a;
+      font-family: 'Outfit', system-ui, sans-serif;
+      padding: 90px 72px 80px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow: hidden;
+    }
+    .story::before, .story::after {
+      content: '';
+      position: absolute;
+      border-radius: 50%;
+      background: #e6d7c8;
+      pointer-events: none;
+    }
+    .story::before {
+      width: 720px; height: 720px;
+      top: -260px; left: -280px;
+      opacity: 0.85;
+    }
+    .story::after {
+      width: 640px; height: 640px;
+      bottom: -220px; right: -240px;
+      opacity: 0.9;
+    }
+    .logo {
+      width: 210px;
+      height: auto;
+      position: relative;
+      z-index: 1;
+      margin-top: 20px;
+    }
+    .badge {
+      margin-top: 48px;
+      background: #7a5840;
+      color: #fff;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      padding: 18px 48px;
+      border-radius: 999px;
+      position: relative;
+      z-index: 1;
+    }
+    .subtitle {
+      margin-top: 28px;
+      font-size: 52px;
+      font-weight: 600;
+      letter-spacing: 0.28em;
+      color: #7a5840;
+      position: relative;
+      z-index: 1;
+    }
+    .list {
+      margin-top: 70px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+      position: relative;
+      z-index: 1;
+    }
+    .card {
+      background: #fff;
+      border-radius: 28px;
+      padding: 34px 36px;
+      display: grid;
+      grid-template-columns: 110px 2px 1fr;
+      gap: 28px;
+      align-items: center;
+      box-shadow: 0 12px 30px rgba(90, 60, 40, 0.06);
+      min-height: 170px;
+    }
+    .medal {
+      width: 96px;
+      height: 96px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 42px;
+      font-weight: 700;
+      color: #fff;
+      position: relative;
+    }
+    .medal.gold { background: linear-gradient(145deg, #f0d27a, #c9a227); box-shadow: 0 6px 0 #a8841c; }
+    .medal.silver { background: linear-gradient(145deg, #e8e8ea, #a8aab0); box-shadow: 0 6px 0 #85878c; color: #444; }
+    .medal.bronze { background: linear-gradient(145deg, #e0b089, #b0764a); box-shadow: 0 6px 0 #8a5a2f; }
+    .medal::after {
+      content: '';
+      position: absolute;
+      bottom: -10px;
+      width: 34px;
+      height: 28px;
+      background:
+        linear-gradient(90deg, #c62828 33%, #fff 33% 66%, #1565c0 66%);
+      clip-path: polygon(0 0, 100% 0, 85% 100%, 50% 70%, 15% 100%);
+    }
+    .divider { width: 2px; height: 88px; background: #e8ddd2; }
+    .meta .name {
+      font-size: 34px;
+      font-weight: 600;
+      color: #2f2a26;
+      line-height: 1.25;
+    }
+    .meta .stat {
+      margin-top: 10px;
+      font-size: 34px;
+      color: #7a5840;
+      font-weight: 700;
+    }
+    .meta .stat span {
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      margin-left: 8px;
+      opacity: 0.85;
+    }
+    .year {
+      margin-top: auto;
+      padding-top: 40px;
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-size: 28px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: #9a7d66;
+      position: relative;
+      z-index: 1;
+    }
+  </style>
+</head>
+<body>
+  <div class="story">
+    <img class="logo" src="savia.png" alt="Savia Pilates" />
+    <div class="badge">TOP 3</div>
+    <div class="subtitle">ASISTENCIAS</div>
+    <div class="list" id="list"></div>
+    <p class="year">Año 2026</p>
+  </div>
+  <script src="data.js"></script>
+  <script>
+    const medals = ['gold', 'silver', 'bronze'];
+    const list = document.getElementById('list');
+    TOP10.slice(0, 3).forEach((p, i) => {
+      list.innerHTML += `
+        <div class="card">
+          <div class="medal ${medals[i]}">${p.pos}</div>
+          <div class="divider"></div>
+          <div class="meta">
+            <div class="name">${p.nombre}</div>
+            <div class="stat">${p.asistencias}<span>ASISTENCIAS</span></div>
+          </div>
+        </div>`;
+    });
+  </script>
+</body>
+</html>

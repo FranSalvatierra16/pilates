@@ -73,7 +73,7 @@ export default function EventoInvitar() {
       !eventoInscripcionesAbiertasCliente(evento.cierreInscripcionesAt, evento.inscripcionesAbiertas)
     ) {
       setError(
-        `Las anotaciones cerraron el ${evento.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.`
+        `Las anotaciones cerraron el ${evento.cierreInscripcionesLabel || 'viernes 11/12 a las 17:00'}.`
       );
       return;
     }
@@ -170,7 +170,7 @@ export default function EventoInvitar() {
             {evento.cierreInscripcionesAt ? (
               <EventoCountdown
                 cierreAt={evento.cierreInscripcionesAt}
-                cierreLabel={evento.cierreInscripcionesLabel || 'Viernes 11/12 a las 12:00'}
+                cierreLabel={evento.cierreInscripcionesLabel || 'Viernes 11/12 a las 17:00'}
               />
             ) : null}
 
@@ -248,7 +248,7 @@ export default function EventoInvitar() {
             ) : (
               <div className="rounded-2xl px-4 py-3 text-sm font-medium bg-amber-50 text-amber-950">
                 Ya no se puede anotar. El cupo online cerró el{' '}
-                {evento.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.
+                {evento.cierreInscripcionesLabel || 'viernes 11/12 a las 17:00'}.
               </div>
             )}
           </div>

@@ -326,7 +326,7 @@ export default function EventoCierre() {
       `Alias: ${alias}\n` +
       `Nombre: ${titular}\n\n` +
       `Después anótate desde Tu clase.\n` +
-      `Podés anotarte hasta el ${evento?.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.\n\n` +
+      `Podés anotarte hasta el ${evento?.cierreInscripcionesLabel || 'viernes 11/12 a las 17:00'}.\n\n` +
       `¡Te esperamos!`
     );
   };
@@ -396,7 +396,7 @@ export default function EventoCierre() {
         <div className="mb-5">
           <EventoCountdown
             cierreAt={evento.cierreInscripcionesAt}
-            cierreLabel={evento.cierreInscripcionesLabel || 'Viernes 11/12 a las 12:00'}
+            cierreLabel={evento.cierreInscripcionesLabel || 'Viernes 11/12 a las 17:00'}
           />
         </div>
       ) : null}

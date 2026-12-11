@@ -514,8 +514,8 @@ const EVENTO_CIERRE = {
   pagoCvu: '0000003100087405537283',
   pagoNombre: 'Lucila Ailen Spada',
   /** Cierre de inscripciones (hora Argentina). */
-  cierreInscripcionesAt: '2026-12-11T12:00:00-03:00',
-  cierreInscripcionesLabel: 'Viernes 11/12 a las 12:00',
+  cierreInscripcionesAt: '2026-12-11T17:00:00-03:00',
+  cierreInscripcionesLabel: 'Viernes 11/12 a las 17:00',
   /** Vacío = visible para todos los alumnos de Savia. */
   visibleSoloDnis: [],
 };

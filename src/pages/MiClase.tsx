@@ -798,7 +798,7 @@ const MiClase = () => {
       )
     ) {
       toast.error(
-        `Las anotaciones cerraron el ${eventoCierre.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.`
+        `Las anotaciones cerraron el ${eventoCierre.cierreInscripcionesLabel || 'viernes 11/12 a las 17:00'}.`
       );
       return;
     }
@@ -828,7 +828,7 @@ const MiClase = () => {
       {eventoCierre.cierreInscripcionesAt ? (
         <EventoCountdown
           cierreAt={eventoCierre.cierreInscripcionesAt}
-          cierreLabel={eventoCierre.cierreInscripcionesLabel || 'Viernes 11/12 a las 12:00'}
+          cierreLabel={eventoCierre.cierreInscripcionesLabel || 'Viernes 11/12 a las 17:00'}
         />
       ) : null}
 
@@ -853,7 +853,7 @@ const MiClase = () => {
         ) : (
           <div className="rounded-2xl px-4 py-3 text-sm font-medium bg-amber-50 text-amber-950">
             Ya no se puede anotar. El cupo online cerró el{' '}
-            {eventoCierre.cierreInscripcionesLabel || 'viernes 11/12 a las 12:00'}.
+            {eventoCierre.cierreInscripcionesLabel || 'viernes 11/12 a las 17:00'}.
           </div>
         )
       ) : (

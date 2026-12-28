@@ -1188,6 +1188,7 @@ const Calendario = () => {
           if (!destino.alumnoIds.includes(alumnoSeleccionado)) {
             await storageHybrid.turnos.update(destino.id, {
               alumnoIds: [...destino.alumnoIds, alumnoSeleccionado],
+              semana: semanaVista,
             });
             await storageHybrid.inscripcionesTurno.add({
               id: Date.now().toString(),
@@ -1329,19 +1330,23 @@ const Calendario = () => {
     try {
       const alumnoIdMover = showPopupAlumno.alumno.id;
       const conservarPrueba = !!showPopupAlumno.aPrueba || !!alumnos.find((x) => x.id === alumnoIdMover)?.aPrueba;
+      const turnoDestinoExistente = elegirTurnoConCupoEnSlot(turnoDestino.diaSemana, turnoDestino.hora);
+      if (!turnoDestinoExistente && getTurnoRepresentativoDelSlot(turnoDestino.diaSemana, turnoDestino.hora)) {
+        toast.warning('Esta clase ya tiene el cupo completo.');
+        return;
+      }
+
       // Eliminar del turno original
       await handleEliminarAlumno(showPopupAlumno.turnoId, alumnoIdMover);
       
       // Agregar al turno destino
-      const turnoDestinoExistente =
-        elegirTurnoConCupoEnSlot(turnoDestino.diaSemana, turnoDestino.hora) ??
-        getTurnoRepresentativoDelSlot(turnoDestino.diaSemana, turnoDestino.hora);
       
       if (turnoDestinoExistente) {
         // Si el turno ya existe, agregar el alumno si no está
         if (!turnoDestinoExistente.alumnoIds.includes(alumnoIdMover)) {
           await storageHybrid.turnos.update(turnoDestinoExistente.id, {
             alumnoIds: [...turnoDestinoExistente.alumnoIds, alumnoIdMover],
+            semana: semanaVista,
           });
           await storageHybrid.inscripcionesTurno.add({
             id: Date.now().toString(),

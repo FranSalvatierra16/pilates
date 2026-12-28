@@ -10,6 +10,7 @@ import {
   semanasEquivalentes,
   semanaDesdeAplica,
 } from '../week.js';
+import { withCupoSlotLock } from '../cupoLock.js';
 
 export { getSemanaActual, semanaPortalSiguiente, getFechaFromSemanaYDia };
 
@@ -316,7 +317,7 @@ export async function liberarClaseFija(alumno, turnoId, semana, meta = {}) {
 /**
  * Ocupación efectiva de un turno en una semana (fijas sin liberar + recuperaciones).
  */
-async function ocupacionTurnoSemana(db, turno, semana, sucursalId) {
+export async function ocupacionTurnoSemana(db, turno, semana, sucursalId) {
   const cupo = Math.max(1, Number(turno.cupo ?? 6));
   const turnoId = turno.id;
 
@@ -391,23 +392,25 @@ async function ocupacionBulk(db, turnos, semanas, sucursalId) {
     insByTurno.get(r.turno_id).set(String(r.alumno_id), r.semana_desde);
   }
 
+  const semanasCanon = [...new Set(semanas.map((s) => canonicalizarSemana(s)))];
+  const semanasQuery = [...new Set(semanasCanon.flatMap((s) => semanasEquivalentes(s)))];
   const { rows: libRows } = await db.query(
     `SELECT turno_id, semana, alumno_id
      FROM liberaciones_semana
      WHERE turno_id = ANY($1::text[]) AND semana = ANY($2::text[])`,
-    [turnoIds, semanas]
+    [turnoIds, semanasQuery]
   );
-  const libs = new Set(libRows.map((r) => `${r.turno_id}|${r.semana}|${r.alumno_id}`));
+  const libs = new Set(libRows.map((r) => `${r.turno_id}|${canonicalizarSemana(r.semana)}|${r.alumno_id}`));
 
   const { rows: recRows } = await db.query(
     `SELECT id, turno_id, semana, alumno_id
      FROM recuperaciones
      WHERE turno_id = ANY($1::text[]) AND semana = ANY($2::text[])`,
-    [turnoIds, semanas]
+    [turnoIds, semanasQuery]
   );
   const recsByKey = new Map();
   for (const r of recRows) {
-    const k = `${r.turno_id}|${r.semana}`;
+    const k = `${r.turno_id}|${canonicalizarSemana(r.semana)}`;
     if (!recsByKey.has(k)) recsByKey.set(k, []);
     recsByKey.get(k).push(r);
   }
@@ -433,7 +436,7 @@ async function ocupacionBulk(db, turnos, semanas, sucursalId) {
     const ids = (t.alumno_ids || []).map(String);
     const insMap = insByTurno.get(t.id) || new Map();
 
-    for (const semana of semanas) {
+    for (const semana of semanasCanon) {
       const liberados = new Set();
       for (const aid of ids) {
         if (libs.has(`${t.id}|${semana}|${aid}`)) liberados.add(aid);
@@ -502,16 +505,16 @@ export async function listarClasesParaRecuperar(alumno) {
   const { rows: libPropiaRows } = await db.query(
     `SELECT turno_id, semana FROM liberaciones_semana
      WHERE alumno_id = $1 AND turno_id = ANY($2::text[]) AND semana = ANY($3::text[])`,
-    [alumno.id, turnoIds.length ? turnoIds : ['__none__'], semanas]
+    [alumno.id, turnoIds.length ? turnoIds : ['__none__'], [...new Set(semanas.flatMap((s) => semanasEquivalentes(s)))]]
   );
-  const libPropia = new Set(libPropiaRows.map((r) => `${r.turno_id}|${r.semana}`));
+  const libPropia = new Set(libPropiaRows.map((r) => `${r.turno_id}|${canonicalizarSemana(r.semana)}`));
 
   const { rows: yaRecRows } = await db.query(
     `SELECT turno_id, semana FROM recuperaciones
      WHERE alumno_id = $1 AND turno_id = ANY($2::text[]) AND semana = ANY($3::text[])`,
-    [alumno.id, turnoIds.length ? turnoIds : ['__none__'], semanas]
+    [alumno.id, turnoIds.length ? turnoIds : ['__none__'], [...new Set(semanas.flatMap((s) => semanasEquivalentes(s)))]]
   );
-  const yaRec = new Set(yaRecRows.map((r) => `${r.turno_id}|${r.semana}`));
+  const yaRec = new Set(yaRecRows.map((r) => `${r.turno_id}|${canonicalizarSemana(r.semana)}`));
 
   const occMap = await ocupacionBulk(db, turnos, semanas, alumno.sucursal_id);
   const opciones = [];
@@ -618,17 +621,18 @@ export async function anotarRecuperacion(alumno, turnoId, semana) {
     }
   }
 
-  const occ = await ocupacionTurnoSemana(db, t, semanaVista, alumno.sucursal_id);
-  if (!occ || occ.libres <= 0) {
-    throw Object.assign(new Error('No hay cupo libre en esa clase.'), { status: 400 });
-  }
-
   const id = crypto.randomUUID();
-  await db.query(
-    `INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, origen_credito, created_at)
-     VALUES ($1, $2, $3, $4, true, 'liberacion', NOW())`,
-    [id, turnoId, alumno.id, semanaVista]
-  );
+  await withCupoSlotLock(db, alumno.sucursal_id, t.dia_semana, t.hora, semanaVista, async () => {
+    const occ = await ocupacionTurnoSemana(db, t, semanaVista, alumno.sucursal_id);
+    if (!occ || occ.libres <= 0) {
+      throw Object.assign(new Error('No hay cupo libre en esa clase.'), { status: 400 });
+    }
+    await db.query(
+      `INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, origen_credito, created_at)
+       VALUES ($1, $2, $3, $4, true, 'liberacion', NOW())`,
+      [id, turnoId, alumno.id, semanaVista]
+    );
+  });
   await db.query(
     'UPDATE alumnos SET clases_para_recuperar = GREATEST(0, COALESCE(clases_para_recuperar, 0) - 1) WHERE id = $1 AND sucursal_id = $2',
     [alumno.id, alumno.sucursal_id]
@@ -763,33 +767,46 @@ export async function cambiarTurnoFijo(alumno, turnoOrigenId, turnoDestinoId) {
   }
 
   const semanaVista = getSemanaActual();
-  const occ = await ocupacionTurnoSemana(db, destino, semanaVista, alumno.sucursal_id);
-  if (!occ || occ.libres <= 0) {
-    throw Object.assign(new Error('Ese horario ya no tiene cupo libre'), { status: 400 });
-  }
+  await withCupoSlotLock(db, alumno.sucursal_id, destino.dia_semana, destino.hora, semanaVista, async () => {
+    const { rows: destFresh } = await db.query(
+      'SELECT id, dia_semana, hora, titulo, cupo, alumno_ids FROM turnos WHERE id = $1 AND sucursal_id = $2',
+      [turnoDestinoId, alumno.sucursal_id]
+    );
+    if (!destFresh.length) {
+      throw Object.assign(new Error('No encontré el nuevo turno'), { status: 404 });
+    }
+    const occ = await ocupacionTurnoSemana(db, destFresh[0], semanaVista, alumno.sucursal_id);
+    if (!occ || occ.libres <= 0) {
+      throw Object.assign(new Error('Ese horario ya no tiene cupo libre'), { status: 400 });
+    }
+    const idsDestLock = (destFresh[0].alumno_ids || []).map(String);
+    if (idsDestLock.includes(String(alumno.id))) {
+      throw Object.assign(new Error('Ya estás en ese horario'), { status: 400 });
+    }
 
-  const nuevosOrigen = idsOrigen.filter((id) => id !== String(alumno.id));
-  await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
-    nuevosOrigen,
-    turnoOrigenId,
-    alumno.sucursal_id,
-  ]);
-  await db.query(
-    'DELETE FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2',
-    [turnoOrigenId, alumno.id]
-  );
+    const nuevosOrigen = idsOrigen.filter((id) => id !== String(alumno.id));
+    await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
+      nuevosOrigen,
+      turnoOrigenId,
+      alumno.sucursal_id,
+    ]);
+    await db.query(
+      'DELETE FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2',
+      [turnoOrigenId, alumno.id]
+    );
 
-  const nuevosDest = [...idsDest, String(alumno.id)];
-  await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
-    nuevosDest,
-    turnoDestinoId,
-    alumno.sucursal_id,
-  ]);
-  await db.query(
-    `INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at)
-     VALUES ($1, $2, $3, $4, false, NOW())`,
-    [crypto.randomUUID(), turnoDestinoId, alumno.id, semanaVista]
-  );
+    const nuevosDest = [...idsDestLock, String(alumno.id)];
+    await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
+      nuevosDest,
+      turnoDestinoId,
+      alumno.sucursal_id,
+    ]);
+    await db.query(
+      `INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at)
+       VALUES ($1, $2, $3, $4, false, NOW())`,
+      [crypto.randomUUID(), turnoDestinoId, alumno.id, semanaVista]
+    );
+  });
 
   try {
     await db.query(

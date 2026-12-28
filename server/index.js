@@ -24,6 +24,7 @@ import {
   semanaPortalSiguiente,
   canonicalizarSemanasEnDb,
 } from './week.js';
+import { withCupoSlotLock } from './cupoLock.js';
 
 
 const JWT_SECRET = process.env.JWT_SECRET || 'savia-pilates-secret-cambiar-en-produccion';
@@ -2306,25 +2307,39 @@ app.post('/api/turnos', async (req, res) => {
         return String(a.id).localeCompare(String(b.id));
       });
       const canonical = sorted[0];
-      const mergedIds = new Set([...(canonical.alumno_ids || []).map(String), ...incomingIds]);
-      await db.query(
-        `UPDATE turnos SET alumno_ids = $1, cupo = LEAST(cupo, $2),
-          titulo = COALESCE(NULLIF($3, ''), titulo),
-          profesor_id = COALESCE(NULLIF($4, ''), profesor_id),
-          destacado = $5 OR destacado,
-          bloquear_recuperar = $6 OR COALESCE(bloquear_recuperar, false)
-         WHERE id = $7 AND sucursal_id = $8`,
-        [
-          [...mergedIds],
-          cupo,
-          b.titulo || '',
-          b.profesorId || '',
-          destacado,
-          bloquearRecuperar,
-          canonical.id,
-          sid,
-        ]
-      );
+      const semanaCupo = canonicalizarSemana((b.semana || '').toString().trim() || getSemanaActual());
+      await withCupoSlotLock(db, sid, b.diaSemana, horaNorm, semanaCupo, async () => {
+        const slotAhora = await getTurnosEnSlot(db, sid, b.diaSemana, horaNorm);
+        const actuales = new Set((slotAhora[0]?.alumno_ids || canonical.alumno_ids || []).map(String));
+        const nuevos = incomingIds.filter((id) => !actuales.has(id));
+        if (nuevos.length > 0) {
+          const ocupacion = await ocupacionEfectivaSlotSemana(db, sid, b.diaSemana, horaNorm, semanaCupo);
+          if (ocupacion && ocupacion.ocupacion + nuevos.length > ocupacion.cupo) {
+            const err = new Error('Esta clase ya tiene el cupo completo para esa semana.');
+            err.status = 400;
+            throw err;
+          }
+        }
+        const mergedIds = new Set([...(slotAhora[0]?.alumno_ids || canonical.alumno_ids || []).map(String), ...incomingIds]);
+        await db.query(
+          `UPDATE turnos SET alumno_ids = $1, cupo = LEAST(cupo, $2),
+            titulo = COALESCE(NULLIF($3, ''), titulo),
+            profesor_id = COALESCE(NULLIF($4, ''), profesor_id),
+            destacado = $5 OR destacado,
+            bloquear_recuperar = $6 OR COALESCE(bloquear_recuperar, false)
+           WHERE id = $7 AND sucursal_id = $8`,
+          [
+            [...mergedIds],
+            cupo,
+            b.titulo || '',
+            b.profesorId || '',
+            destacado,
+            bloquearRecuperar,
+            slotAhora[0]?.id || canonical.id,
+            sid,
+          ]
+        );
+      });
       if (existentes.length > 1) {
         await unificarTurnosDuplicadosSucursal(db, sid);
       }
@@ -2338,7 +2353,7 @@ app.post('/api/turnos', async (req, res) => {
     res.status(201).json({ ok: true, id: b.id });
   } catch (e) {
     console.error(e);
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 });
 
@@ -2359,12 +2374,49 @@ app.patch('/api/turnos/:id', async (req, res) => {
     if (b.destacado !== undefined) { updates.push(`destacado = $${i++}`); values.push(!!b.destacado); }
     if (b.bloquearRecuperar !== undefined) { updates.push(`bloquear_recuperar = $${i++}`); values.push(!!b.bloquearRecuperar); }
     if (updates.length === 0) return res.status(400).json({ error: 'Nada que actualizar' });
+    if (b.alumnoIds !== undefined) {
+      const { rows: turnoRows } = await db.query(
+        'SELECT id, dia_semana, hora, alumno_ids, cupo FROM turnos WHERE id = $1 AND sucursal_id = $2',
+        [req.params.id, req.user.sucursalId]
+      );
+      if (turnoRows.length === 0) return res.status(404).json({ error: 'Turno no encontrado' });
+      const actuales = new Set((turnoRows[0].alumno_ids || []).map(String));
+      const nuevos = (Array.isArray(b.alumnoIds) ? b.alumnoIds : []).map(String).filter((id) => !actuales.has(id));
+      if (nuevos.length > 0) {
+        const semanaCupo = canonicalizarSemana((b.semana || '').toString().trim() || getSemanaActual());
+        await withCupoSlotLock(db, req.user.sucursalId, turnoRows[0].dia_semana, turnoRows[0].hora, semanaCupo, async () => {
+          const { rows: freshRows } = await db.query(
+            'SELECT alumno_ids FROM turnos WHERE id = $1 AND sucursal_id = $2',
+            [req.params.id, req.user.sucursalId]
+          );
+          const actualesLock = new Set((freshRows[0]?.alumno_ids || []).map(String));
+          const nuevosLock = (Array.isArray(b.alumnoIds) ? b.alumnoIds : []).map(String).filter((id) => !actualesLock.has(id));
+          if (nuevosLock.length > 0) {
+            const ocupacion = await ocupacionEfectivaSlotSemana(
+              db,
+              req.user.sucursalId,
+              turnoRows[0].dia_semana,
+              turnoRows[0].hora,
+              semanaCupo
+            );
+            if (ocupacion && ocupacion.ocupacion + nuevosLock.length > ocupacion.cupo) {
+              const err = new Error('Esta clase ya tiene el cupo completo para esa semana.');
+              err.status = 400;
+              throw err;
+            }
+          }
+          const valuesLock = [...values, req.params.id, req.user.sucursalId];
+          await db.query(`UPDATE turnos SET ${updates.join(', ')} WHERE id = $${i} AND sucursal_id = $${i + 1}`, valuesLock);
+        });
+        return res.json({ ok: true });
+      }
+    }
     values.push(req.params.id, req.user.sucursalId);
     await db.query(`UPDATE turnos SET ${updates.join(', ')} WHERE id = $${i} AND sucursal_id = $${i + 1}`, values);
     res.json({ ok: true });
   } catch (e) {
     console.error(e);
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 });
 
@@ -4588,11 +4640,36 @@ app.get('/api/alumno-portal', async (req, res) => {
             : Math.max(0, (ctx.clasesPorSemana + arrastrePack) + ctx.clasesParaRecuperar - clasesUsadasSemana),
       };
     } else {
-      const semanaActual = getSemanaActual();
+      const semanaFija = semanaVista || getSemanaActual();
+      const turnoIdsAll = turnoRows.map((row) => row.id);
+      const { rows: libAllFijo } = await db.query(
+        'SELECT turno_id, alumno_id FROM liberaciones_semana WHERE turno_id = ANY($1) AND semana = ANY($2)',
+        [turnoIdsAll, semanasEquivalentes(semanaFija)]
+      );
+      const { rows: recAllFijo } = await db.query(
+        'SELECT turno_id, alumno_id FROM recuperaciones WHERE turno_id = ANY($1) AND semana = ANY($2)',
+        [turnoIdsAll, semanasEquivalentes(semanaFija)]
+      );
+      const libRowsPorTurnoFijo = new Map();
+      for (const row of libAllFijo) {
+        if (!libRowsPorTurnoFijo.has(row.turno_id)) libRowsPorTurnoFijo.set(row.turno_id, []);
+        libRowsPorTurnoFijo.get(row.turno_id).push(row);
+      }
+      const recRowsPorTurnoFijo = new Map();
+      for (const row of recAllFijo) {
+        if (!recRowsPorTurnoFijo.has(row.turno_id)) recRowsPorTurnoFijo.set(row.turno_id, []);
+        recRowsPorTurnoFijo.get(row.turno_id).push(row);
+      }
       turnos = turnoRows.map((r) => {
         const cupo = r.cupo != null ? Number(r.cupo) : 6;
-        const fijosActivos = getAlumnosActivosTurnoSemana(r, semanaActual, insByTurno);
-        const inscriptos = fijosActivos.filter((id) => validAlumnoSet.has(String(id))).length;
+        const inscriptos = ocupacionEfectivaMemoria(
+          r,
+          semanaFija,
+          insDesdePorTurnoAlumno,
+          libRowsPorTurnoFijo,
+          recRowsPorTurnoFijo,
+          validAlumnoSet
+        );
         return {
           id: r.id,
           diaSemana: r.dia_semana,
@@ -4600,7 +4677,7 @@ app.get('/api/alumno-portal', async (req, res) => {
           titulo: r.titulo || '',
           cupo,
           inscriptos,
-          yaInscripto: alumnoActivoEnTurnoSemana(r, alumno.id, semanaActual, insByTurno),
+          yaInscripto: alumnoActivoEnTurnoSemana(r, alumno.id, semanaFija, insByTurno),
         };
       });
     }
@@ -5439,11 +5516,6 @@ app.post('/api/alumno-portal/inscribir-recuperacion', async (req, res) => {
     if (esClaseFijaPropia && !liberacionPropia) {
       return res.status(400).json({ error: 'Esa ya es una clase fija tuya de esa semana. Si vas a faltar, primero liberala.' });
     }
-    const ocupacion = await ocupacionEfectivaTurnoSemana(db, turnoId, semanaVista, alumno.sucursal_id);
-    if (!ocupacion) return res.status(404).json({ error: 'Turno no encontrado' });
-    if (ocupacion.ocupacion >= ocupacion.cupo) {
-      return res.status(400).json({ error: 'No hay cupo para recuperar esta semana' });
-    }
     const clasesUsadasSemana = ctx.clasesFijasSemana + ctx.recuperacionesSemana.length;
     const excedeBase = cupoPackSemana != null && clasesUsadasSemana >= cupoPackSemana;
     const debeConsumirCreditoPorLiberacion = ctx.liberacionesPendientesTotales > 0 && ctx.clasesParaRecuperar > 0;
@@ -5453,10 +5525,23 @@ app.post('/api/alumno-portal/inscribir-recuperacion', async (req, res) => {
     const id = crypto.randomUUID();
     const usaCredito = debeConsumirCreditoPorLiberacion || excedeBase;
     const origenCredito = debeConsumirCreditoPorLiberacion ? 'liberacion' : excedeBase ? 'saldo' : null;
-    await db.query(
-      'INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, origen_credito, created_at) VALUES ($1, $2, $3, $4, $5, $6, NOW())',
-      [id, turnoId, alumno.id, semanaVista, usaCredito, origenCredito]
-    );
+    await withCupoSlotLock(db, alumno.sucursal_id, turnoRows[0].dia_semana, turnoRows[0].hora, semanaVista, async () => {
+      const ocupacion = await ocupacionEfectivaTurnoSemana(db, turnoId, semanaVista, alumno.sucursal_id);
+      if (!ocupacion) {
+        const err = new Error('Turno no encontrado');
+        err.status = 404;
+        throw err;
+      }
+      if (ocupacion.ocupacion >= ocupacion.cupo) {
+        const err = new Error('No hay cupo para recuperar esta semana');
+        err.status = 400;
+        throw err;
+      }
+      await db.query(
+        'INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, origen_credito, created_at) VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+        [id, turnoId, alumno.id, semanaVista, usaCredito, origenCredito]
+      );
+    });
     if (usaCredito) {
       await db.query(
         'UPDATE alumnos SET clases_para_recuperar = GREATEST(0, COALESCE(clases_para_recuperar, 0) - 1) WHERE id = $1 AND sucursal_id = $2',
@@ -5709,15 +5794,23 @@ app.post('/api/alumno-portal/restaurar-clase-semana', async (req, res) => {
       const t = turnoRows[0];
       await validarTiempoPortal(db, alumno.sucursal_id, { accion: 'anotarse', semana: semanaVista, turno: t });
       await assertTurnoNoCerradoExcepcional(db, alumno.sucursal_id, semanaVista, t);
-      const oCup = await ocupacionEfectivaTurnoSemana(db, turnoIdRestaurado, semanaVista, alumno.sucursal_id, [liberacionIdTrim]);
-      if (!oCup) return res.status(404).json({ error: 'Turno no encontrado' });
-      if (oCup.ocupacion > oCup.cupo) {
-        return res.status(400).json({ error: 'No se puede volver a tomar la clase porque ya no hay cupo.' });
-      }
-      ({ rowCount } = await db.query(
-        'DELETE FROM liberaciones_semana WHERE id = $1 AND alumno_id = $2',
-        [liberacionIdTrim, alumno.id]
-      ));
+      await withCupoSlotLock(db, alumno.sucursal_id, t.dia_semana, t.hora, semanaVista, async () => {
+        const oCup = await ocupacionEfectivaTurnoSemana(db, turnoIdRestaurado, semanaVista, alumno.sucursal_id, [liberacionIdTrim]);
+        if (!oCup) {
+          const err = new Error('Turno no encontrado');
+          err.status = 404;
+          throw err;
+        }
+        if (oCup.ocupacion > oCup.cupo) {
+          const err = new Error('No se puede volver a tomar la clase porque ya no hay cupo.');
+          err.status = 400;
+          throw err;
+        }
+        ({ rowCount } = await db.query(
+          'DELETE FROM liberaciones_semana WHERE id = $1 AND alumno_id = $2',
+          [liberacionIdTrim, alumno.id]
+        ));
+      });
     } else if (turnoIdTarget) {
       turnoIdRestaurado = turnoIdTarget;
       if (cupoPackSemana != null && ctx.clasesFijasSemana + ctx.recuperacionesSemana.length + 1 > cupoPackSemana) {
@@ -5736,15 +5829,23 @@ app.post('/api/alumno-portal/restaurar-clase-semana', async (req, res) => {
         [turnoIdTarget, alumno.id, semanasEquivalentes(semanaVista)]
       );
       const excludeLibIds = libIdsRows.map((r) => r.id);
-      const oCup = await ocupacionEfectivaTurnoSemana(db, turnoIdTarget, semanaVista, alumno.sucursal_id, excludeLibIds);
-      if (!oCup) return res.status(404).json({ error: 'Turno no encontrado' });
-      if (oCup.ocupacion > oCup.cupo) {
-        return res.status(400).json({ error: 'No se puede volver a tomar la clase porque ya no hay cupo.' });
-      }
-      ({ rowCount } = await db.query(
-        'DELETE FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3)',
-        [turnoIdTarget, alumno.id, semanasEquivalentes(semanaVista)]
-      ));
+      await withCupoSlotLock(db, alumno.sucursal_id, t.dia_semana, t.hora, semanaVista, async () => {
+        const oCup = await ocupacionEfectivaTurnoSemana(db, turnoIdTarget, semanaVista, alumno.sucursal_id, excludeLibIds);
+        if (!oCup) {
+          const err = new Error('Turno no encontrado');
+          err.status = 404;
+          throw err;
+        }
+        if (oCup.ocupacion > oCup.cupo) {
+          const err = new Error('No se puede volver a tomar la clase porque ya no hay cupo.');
+          err.status = 400;
+          throw err;
+        }
+        ({ rowCount } = await db.query(
+          'DELETE FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3)',
+          [turnoIdTarget, alumno.id, semanasEquivalentes(semanaVista)]
+        ));
+      });
     } else {
       return res.status(400).json({ error: 'Falta turnoId o liberacionId' });
     }
@@ -5804,9 +5905,7 @@ app.post('/api/alumno-portal/inscribir', async (req, res) => {
     await validarTiempoPortal(db, alumno.sucursal_id, { accion: 'anotarse', semana: semanaActual, turno: t });
     await assertTurnoNoCerradoExcepcional(db, alumno.sucursal_id, semanaActual, t);
     const ids = t.alumno_ids || [];
-    const cupo = t.cupo != null ? Number(t.cupo) : 6;
     if (ids.includes(alumno.id)) return res.json({ ok: true, message: 'Ya estabas inscripto' });
-    if (ids.length >= cupo) return res.status(400).json({ error: 'No hay cupo disponible' });
     const clasesPorSemana = await getActividadClasesPorSemana(db, alumno);
     if (clasesPorSemana != null) {
       const { rows: allTurnoRowsInscr } = await db.query(
@@ -5819,12 +5918,27 @@ app.post('/api/alumno-portal/inscribir', async (req, res) => {
         return res.status(400).json({ error: `Este alumno tiene un plan de ${clasesPorSemana} ${clasesPorSemana === 1 ? 'clase' : 'clases'} por semana y ya alcanzó ese límite.` });
       }
     }
-    const nuevosIds = [...ids, alumno.id];
-    await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [nuevosIds, turnoId, alumno.sucursal_id]);
-    await db.query(
-      'INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, created_at) VALUES ($1, $2, $3, $4, NOW()) ON CONFLICT DO NOTHING',
-      [crypto.randomUUID(), turnoId, alumno.id, semanaActual]
-    );
+    await withCupoSlotLock(db, alumno.sucursal_id, t.dia_semana, t.hora, semanaActual, async () => {
+      const { rows: freshRows } = await db.query(
+        'SELECT alumno_ids, cupo FROM turnos WHERE id = $1 AND sucursal_id = $2',
+        [turnoId, alumno.sucursal_id]
+      );
+      const idsLock = freshRows[0]?.alumno_ids || [];
+      if (idsLock.includes(alumno.id)) return;
+      const cupo = freshRows[0]?.cupo != null ? Number(freshRows[0].cupo) : 6;
+      const ocupacionFija = await ocupacionEfectivaSlotSemana(db, alumno.sucursal_id, t.dia_semana, t.hora, semanaActual);
+      if ((ocupacionFija && ocupacionFija.ocupacion >= ocupacionFija.cupo) || idsLock.length >= cupo) {
+        const err = new Error('No hay cupo disponible');
+        err.status = 400;
+        throw err;
+      }
+      const nuevosIds = [...idsLock, alumno.id];
+      await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [nuevosIds, turnoId, alumno.sucursal_id]);
+      await db.query(
+        'INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, created_at) VALUES ($1, $2, $3, $4, NOW()) ON CONFLICT DO NOTHING',
+        [crypto.randomUUID(), turnoId, alumno.id, semanaActual]
+      );
+    });
     await db.query(
       'INSERT INTO notificaciones (id, sucursal_id, tipo, alumno_id, turno_id) VALUES ($1, $2, $3, $4, $5)',
       [crypto.randomUUID(), alumno.sucursal_id, 'inscribio', alumno.id, turnoId]
@@ -6393,12 +6507,26 @@ app.delete('/api/liberaciones-semana/:id', async (req, res) => {
     const recuperacionesConCreditoPorLiberacion = ctx.recuperacionesSemana.filter((r) => r.origen_credito === 'liberacion').length;
     const hayCreditoDeLiberacionSinUsar = ctx.liberacionesSemana.length > recuperacionesConCreditoPorLiberacion;
     // Desde el estudio se cancela la liberación: no aplicar el tope de pack semanal del portal (solo cupo del turno).
-    const oCup = await ocupacionEfectivaTurnoSemana(db, lib.turno_id, semanaVista, sid, [req.params.id]);
-    if (!oCup) return res.status(404).json({ error: 'Turno no encontrado' });
-    if (oCup.ocupacion > oCup.cupo) {
-      return res.status(400).json({ error: 'No se puede cancelar la liberación porque ya no hay cupo en la clase.' });
-    }
-    const { rowCount } = await db.query('DELETE FROM liberaciones_semana WHERE id = $1', [req.params.id]);
+    const { rows: turnoLibRows } = await db.query(
+      'SELECT dia_semana, hora FROM turnos WHERE id = $1 AND sucursal_id = $2',
+      [lib.turno_id, sid]
+    );
+    if (turnoLibRows.length === 0) return res.status(404).json({ error: 'Turno no encontrado' });
+    let rowCount = 0;
+    await withCupoSlotLock(db, sid, turnoLibRows[0].dia_semana, turnoLibRows[0].hora, semanaVista, async () => {
+      const oCup = await ocupacionEfectivaTurnoSemana(db, lib.turno_id, semanaVista, sid, [req.params.id]);
+      if (!oCup) {
+        const err = new Error('Turno no encontrado');
+        err.status = 404;
+        throw err;
+      }
+      if (oCup.ocupacion > oCup.cupo) {
+        const err = new Error('No se puede cancelar la liberación porque ya no hay cupo en la clase.');
+        err.status = 400;
+        throw err;
+      }
+      ({ rowCount } = await db.query('DELETE FROM liberaciones_semana WHERE id = $1', [req.params.id]));
+    });
     if (rowCount === 0) return res.status(404).json({ error: 'Liberación no encontrada' });
     if (hayCreditoDeLiberacionSinUsar) {
       await db.query(
@@ -6446,26 +6574,30 @@ app.post('/api/recuperaciones', async (req, res) => {
     if (dupRec.length > 0) {
       return res.json({ id: dupRec[0].id, turnoId: turnoIdFinal, alumnoId, semana, usaCredito: !!usaCredito });
     }
-    const ocupacion = await ocupacionEfectivaSlotSemana(
-      db,
-      sid,
-      turnoRows[0].dia_semana,
-      turnoRows[0].hora,
-      semana
-    );
-    if (ocupacion && ocupacion.ocupacion >= ocupacion.cupo) {
-      return res.status(400).json({ error: 'Esta clase ya tiene el cupo completo para esa semana.' });
-    }
     const id = crypto.randomUUID();
-    await db.query(
-      'INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, created_at) VALUES ($1, $2, $3, $4, $5, NOW())',
-      [id, turnoIdFinal, alumnoId, semana, !!usaCredito]
-    );
+    await withCupoSlotLock(db, sid, turnoRows[0].dia_semana, turnoRows[0].hora, semana, async () => {
+      const ocupacion = await ocupacionEfectivaSlotSemana(
+        db,
+        sid,
+        turnoRows[0].dia_semana,
+        turnoRows[0].hora,
+        semana
+      );
+      if (ocupacion && ocupacion.ocupacion >= ocupacion.cupo) {
+        const err = new Error('Esta clase ya tiene el cupo completo para esa semana.');
+        err.status = 400;
+        throw err;
+      }
+      await db.query(
+        'INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, created_at) VALUES ($1, $2, $3, $4, $5, NOW())',
+        [id, turnoIdFinal, alumnoId, semana, !!usaCredito]
+      );
+    });
     await invalidateActividadArrastrePortal(db, alumnoId);
     res.status(201).json({ id, turnoId: turnoIdFinal, alumnoId, semana, usaCredito: !!usaCredito, createdAt: new Date().toISOString() });
   } catch (e) {
     console.error(e);
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 });
 

@@ -210,7 +210,7 @@ export const storageApi = {
       request('/api/turnos/unificar-duplicados', { method: 'POST' }),
     add: (turno: Turno): Promise<void> =>
       request('/api/turnos', { method: 'POST', body: JSON.stringify(turno) }),
-    update: (id: string, updates: Partial<Turno>): Promise<void> =>
+    update: (id: string, updates: Partial<Turno> & { semana?: string }): Promise<void> =>
       request(`/api/turnos/${id}`, { method: 'PATCH', body: JSON.stringify(updates) }),
     delete: (id: string): Promise<void> => request(`/api/turnos/${id}`, { method: 'DELETE' }),
     findByDiaSemana: (diaSemana: number): Promise<Turno[]> =>

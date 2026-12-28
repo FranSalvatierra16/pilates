@@ -6,8 +6,10 @@ import {
   semanaPortalSiguiente,
   getFechaFromSemanaYDia,
   listarCuposDisponibles,
+  ocupacionTurnoSemana,
 } from './turnos.js';
 import { canonicalizarSemana } from '../week.js';
+import { withCupoSlotLock } from '../cupoLock.js';
 import { avisarProfesorChatbot } from './whatsapp.js';
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -204,19 +206,33 @@ export async function registrarAlumnoNuevo({
     throw err;
   }
 
-  const ids = [...(turno.alumno_ids || []).map(String)];
-  if (!ids.includes(alumnoId)) ids.push(alumnoId);
-  await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
-    ids,
-    turnoId,
-    sucursal.id,
-  ]);
-
-  await db.query(
-    `INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at)
-     VALUES ($1, $2, $3, $4, true, NOW())`,
-    [crypto.randomUUID(), turnoId, alumnoId, semanaVista]
-  );
+  try {
+    await withCupoSlotLock(db, sucursal.id, turno.dia_semana, turno.hora, semanaVista, async () => {
+      const { rows: freshTurno } = await db.query(
+        'SELECT id, dia_semana, hora, titulo, cupo, alumno_ids FROM turnos WHERE id = $1 AND sucursal_id = $2',
+        [turnoId, sucursal.id]
+      );
+      const occ = await ocupacionTurnoSemana(db, freshTurno[0] || turno, semanaVista, sucursal.id);
+      if (!occ || occ.libres <= 0) {
+        throw Object.assign(new Error('Ese horario ya no tiene cupo libre. Elegí otro.'), { status: 400 });
+      }
+      const ids = [...((freshTurno[0] || turno).alumno_ids || []).map(String)];
+      if (!ids.includes(alumnoId)) ids.push(alumnoId);
+      await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
+        ids,
+        turnoId,
+        sucursal.id,
+      ]);
+      await db.query(
+        `INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at)
+         VALUES ($1, $2, $3, $4, true, NOW())`,
+        [crypto.randomUUID(), turnoId, alumnoId, semanaVista]
+      );
+    });
+  } catch (e) {
+    await db.query('DELETE FROM alumnos WHERE id = $1 AND sucursal_id = $2', [alumnoId, sucursal.id]).catch(() => {});
+    throw e;
+  }
 
   try {
     await db.query(
@@ -383,18 +399,30 @@ export async function registrarAlumnoActividad({
 
   const clases = [];
   for (const turno of turnosDb) {
-    const ids = [...(turno.alumno_ids || []).map(String)];
-    if (!ids.includes(alumnoId)) ids.push(alumnoId);
-    await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
-      ids,
-      turno.id,
-      sucursal.id,
-    ]);
-    await db.query(
-      `INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at)
-       VALUES ($1, $2, $3, $4, false, NOW())`,
-      [crypto.randomUUID(), turno.id, alumnoId, semanaVista]
-    );
+    await withCupoSlotLock(db, sucursal.id, turno.dia_semana, turno.hora, semanaVista, async () => {
+      const { rows: freshTurno } = await db.query(
+        'SELECT id, dia_semana, hora, titulo, cupo, alumno_ids FROM turnos WHERE id = $1 AND sucursal_id = $2',
+        [turno.id, sucursal.id]
+      );
+      const occ = await ocupacionTurnoSemana(db, freshTurno[0] || turno, semanaVista, sucursal.id);
+      if (!occ || occ.libres <= 0) {
+        const dia = DIAS[Number(turno.dia_semana)] || 'Día';
+        const hora = String(turno.hora || '').slice(0, 5);
+        throw Object.assign(new Error(`Sin cupo en ${dia} ${hora}. Elegí otro.`), { status: 400 });
+      }
+      const ids = [...((freshTurno[0] || turno).alumno_ids || []).map(String)];
+      if (!ids.includes(alumnoId)) ids.push(alumnoId);
+      await db.query('UPDATE turnos SET alumno_ids = $1 WHERE id = $2 AND sucursal_id = $3', [
+        ids,
+        turno.id,
+        sucursal.id,
+      ]);
+      await db.query(
+        `INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at)
+         VALUES ($1, $2, $3, $4, false, NOW())`,
+        [crypto.randomUUID(), turno.id, alumnoId, semanaVista]
+      );
+    });
     try {
       await db.query(
         'INSERT INTO notificaciones (id, sucursal_id, tipo, alumno_id, turno_id) VALUES ($1, $2, $3, $4, $5)',

@@ -115,6 +115,8 @@ const Calendario = () => {
   const [profesores, setProfesores] = useState<Profesor[]>([]);
   const [asistencias, setAsistencias] = useState<Asistencia[]>([]);
   const [semanaVista, setSemanaVista] = useState(() => canonicalizarSemana(getSemanaActual()));
+  const semanaVistaRef = useRef(semanaVista);
+  semanaVistaRef.current = semanaVista;
   const [filtroBusqueda, setFiltroBusqueda] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [showModalEditarTurno, setShowModalEditarTurno] = useState(false);
@@ -375,13 +377,17 @@ const Calendario = () => {
   };
 
   const loadAsistencias = async () => {
-    const asistenciasSemana = await storageHybrid.asistencias.getBySemana(semanaVista);
+    const semana = semanaVista;
+    const asistenciasSemana = await storageHybrid.asistencias.getBySemana(semana);
+    if (canonicalizarSemana(semanaVistaRef.current) !== canonicalizarSemana(semana)) return;
     setAsistencias(asistenciasSemana);
   };
 
   const loadRecuperaciones = async () => {
+    const semana = semanaVista;
     try {
-      const data = await storageHybrid.recuperaciones.getBySemana(semanaVista);
+      const data = await storageHybrid.recuperaciones.getBySemana(semana);
+      if (canonicalizarSemana(semanaVistaRef.current) !== canonicalizarSemana(semana)) return;
       setRecuperaciones(data);
     } catch {
       toast.error('No se pudieron cargar las recuperaciones. Recargá el calendario antes de anotar.');
@@ -389,8 +395,10 @@ const Calendario = () => {
   };
 
   const loadLiberacionesSemana = async () => {
+    const semana = semanaVista;
     try {
-      const data = await storageHybrid.liberacionesSemana.getBySemana(semanaVista);
+      const data = await storageHybrid.liberacionesSemana.getBySemana(semana);
+      if (canonicalizarSemana(semanaVistaRef.current) !== canonicalizarSemana(semana)) return;
       setLiberacionesSemana(data);
     } catch {
       toast.error('No se pudieron cargar las liberaciones. Recargá el calendario antes de anotar.');
@@ -750,7 +758,7 @@ const Calendario = () => {
         };
       });
     const recs: AlumnoEnTurno[] = recuperaciones
-      .filter(r => r.turnoId === turno.id)
+      .filter(r => r.turnoId === turno.id && canonicalizarSemana(r.semana) === canonicalizarSemana(semanaVista))
       .map(r => {
         const a = alumnos.find(x => x.id === r.alumnoId);
         return a ? { alumno: a, isRecuperacion: true, recuperacionId: r.id, usaCredito: r.usaCredito, sourceTurnoId: turno.id } : null;
@@ -1189,6 +1197,8 @@ const Calendario = () => {
             await storageHybrid.turnos.update(destino.id, {
               alumnoIds: [...destino.alumnoIds, alumnoSeleccionado],
               semana: semanaVista,
+              semanaDesde: semanaVista,
+              aPrueba: !!alumnoActual.aPrueba,
             });
             await storageHybrid.inscripcionesTurno.add({
               id: Date.now().toString(),
@@ -1210,7 +1220,12 @@ const Calendario = () => {
             cupo: CUPO_DEFAULT,
             createdAt: new Date().toISOString(),
           };
-          await storageHybrid.turnos.add(nuevoTurno);
+          await storageHybrid.turnos.add({
+            ...nuevoTurno,
+            semana: semanaVista,
+            semanaDesde: semanaVista,
+            aPrueba: !!alumnoActual.aPrueba,
+          });
           await storageHybrid.inscripcionesTurno.add({
             id: (Date.now() + 1).toString(),
             turnoId: nuevoTurno.id,
@@ -1347,6 +1362,8 @@ const Calendario = () => {
           await storageHybrid.turnos.update(turnoDestinoExistente.id, {
             alumnoIds: [...turnoDestinoExistente.alumnoIds, alumnoIdMover],
             semana: semanaVista,
+            semanaDesde: semanaVista,
+            aPrueba: conservarPrueba,
           });
           await storageHybrid.inscripcionesTurno.add({
             id: Date.now().toString(),
@@ -1368,7 +1385,12 @@ const Calendario = () => {
           alumnoIds: [alumnoIdMover],
           createdAt: new Date().toISOString(),
         };
-        await storageHybrid.turnos.add(nuevoTurno);
+        await storageHybrid.turnos.add({
+          ...nuevoTurno,
+          semana: semanaVista,
+          semanaDesde: semanaVista,
+          aPrueba: conservarPrueba,
+        });
         await storageHybrid.inscripcionesTurno.add({
           id: (Date.now() + 1).toString(),
           turnoId: nuevoTurno.id,
@@ -1748,7 +1770,7 @@ const Calendario = () => {
         };
       });
     const recs: AlumnoEnTurno[] = recuperacionesSemana
-      .filter((r) => r.turnoId === turno.id)
+      .filter((r) => r.turnoId === turno.id && canonicalizarSemana(r.semana) === canonicalizarSemana(semana))
       .map((r) => {
         const alumno = alumnos.find((item) => item.id === r.alumnoId);
         return alumno ? { alumno, isRecuperacion: true, recuperacionId: r.id, usaCredito: r.usaCredito } : null;
@@ -2131,7 +2153,8 @@ const Calendario = () => {
                 onChange={(e) => {
                   const val = e.target.value;
                   if (val) {
-                    setSemanaVista(canonicalizarSemana(getSemanaFromDate(new Date(val))));
+                    const [y, m, d] = val.split('-').map(Number);
+                    setSemanaVista(canonicalizarSemana(getSemanaFromDate(new Date(y, (m ?? 1) - 1, d ?? 1))));
                   }
                 }}
                 className="input-field py-1.5 px-2 text-sm w-[140px]"

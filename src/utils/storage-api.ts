@@ -208,9 +208,9 @@ export const storageApi = {
     getAll: (): Promise<Turno[]> => request<Turno[]>('/api/turnos'),
     unificarDuplicados: (): Promise<{ ok: boolean; turnosUnificados: number }> =>
       request('/api/turnos/unificar-duplicados', { method: 'POST' }),
-    add: (turno: Turno): Promise<void> =>
+    add: (turno: Turno & { semana?: string; semanaDesde?: string; aPrueba?: boolean }): Promise<void> =>
       request('/api/turnos', { method: 'POST', body: JSON.stringify(turno) }),
-    update: (id: string, updates: Partial<Turno> & { semana?: string }): Promise<void> =>
+    update: (id: string, updates: Partial<Turno> & { semana?: string; semanaDesde?: string; aPrueba?: boolean }): Promise<void> =>
       request(`/api/turnos/${id}`, { method: 'PATCH', body: JSON.stringify(updates) }),
     delete: (id: string): Promise<void> => request(`/api/turnos/${id}`, { method: 'DELETE' }),
     findByDiaSemana: (diaSemana: number): Promise<Turno[]> =>

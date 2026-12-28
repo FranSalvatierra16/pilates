@@ -2338,6 +2338,10 @@ app.post('/api/turnos', async (req, res) => {
             sid,
           ]
         );
+        const semanaDesde = canonicalizarSemana((b.semanaDesde || b.semana || '').toString().trim() || semanaCupo);
+        for (const aid of nuevos) {
+          await asegurarInscripcionTurno(client, slotAhora[0]?.id || canonical.id, aid, semanaDesde, !!b.aPrueba);
+        }
         const ocupacionDespues = await ocupacionEfectivaSlotSemana(client, sid, b.diaSemana, horaNorm, semanaCupo);
         if (cupoQuedoExcedido(ocupacionAntes, ocupacionDespues)) {
           const err = new Error('Esta clase ya tiene el cupo completo para esa semana.');
@@ -2354,10 +2358,35 @@ app.post('/api/turnos', async (req, res) => {
     if (incomingIds.length > cupo) {
       return res.status(400).json({ error: 'Esta clase ya tiene el cupo completo para esa semana.' });
     }
-    await db.query(
-      'INSERT INTO turnos (id, sucursal_id, dia_semana, hora, titulo, profesor_id, alumno_ids, cupo, destacado, bloquear_recuperar, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
-      [b.id, sid, b.diaSemana, horaNorm, b.titulo || null, b.profesorId || null, incomingIds, cupo, destacado, bloquearRecuperar, b.createdAt || new Date().toISOString()]
-    );
+    const semanaDesdeNueva = canonicalizarSemana((b.semanaDesde || b.semana || '').toString().trim() || getSemanaActual());
+    const insertarTurno = async (client) => {
+      await client.query(
+        'INSERT INTO turnos (id, sucursal_id, dia_semana, hora, titulo, profesor_id, alumno_ids, cupo, destacado, bloquear_recuperar, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
+        [b.id, sid, b.diaSemana, horaNorm, b.titulo || null, b.profesorId || null, incomingIds, cupo, destacado, bloquearRecuperar, b.createdAt || new Date().toISOString()]
+      );
+      for (const aid of incomingIds) {
+        await asegurarInscripcionTurno(client, b.id, aid, semanaDesdeNueva, !!b.aPrueba);
+      }
+    };
+    if (incomingIds.length > 0) {
+      await withCupoSlotLock(db, sid, b.diaSemana, horaNorm, semanaDesdeNueva, async (client) => {
+        const ocupacionAntes = await ocupacionEfectivaSlotSemana(client, sid, b.diaSemana, horaNorm, semanaDesdeNueva);
+        if (ocupacionAntes && ocupacionAntes.ocupacion + incomingIds.length > ocupacionAntes.cupo) {
+          const err = new Error('Esta clase ya tiene el cupo completo para esa semana.');
+          err.status = 400;
+          throw err;
+        }
+        await insertarTurno(client);
+        const ocupacionDespues = await ocupacionEfectivaSlotSemana(client, sid, b.diaSemana, horaNorm, semanaDesdeNueva);
+        if (cupoQuedoExcedido(ocupacionAntes, ocupacionDespues)) {
+          const err = new Error('Esta clase ya tiene el cupo completo para esa semana.');
+          err.status = 400;
+          throw err;
+        }
+      });
+    } else {
+      await insertarTurno(db);
+    }
     res.status(201).json({ ok: true, id: b.id });
   } catch (e) {
     console.error(e);
@@ -2413,6 +2442,10 @@ app.patch('/api/turnos/:id', async (req, res) => {
           }
           const valuesLock = [...values, req.params.id, req.user.sucursalId];
           await client.query(`UPDATE turnos SET ${updates.join(', ')} WHERE id = $${i} AND sucursal_id = $${i + 1}`, valuesLock);
+          const semanaDesde = canonicalizarSemana((b.semanaDesde || b.semana || '').toString().trim() || semanaCupo);
+          for (const aid of nuevosLock) {
+            await asegurarInscripcionTurno(client, req.params.id, aid, semanaDesde, !!b.aPrueba);
+          }
           const ocupacionDespues = await ocupacionEfectivaSlotSemana(
             client,
             req.user.sucursalId,
@@ -4159,6 +4192,21 @@ async function unificarTurnosDuplicadosSucursal(db, sucursalId) {
 /**
  * Cupo del horario (mínimo entre turnos del slot) y ocupación fusionada (fijas sin liberar + recuperaciones).
  */
+async function asegurarInscripcionTurno(db, turnoId, alumnoId, semanaDesde, aPrueba = false) {
+  const semana = canonicalizarSemana(semanaDesde);
+  const { rows } = await db.query(
+    'SELECT id FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2 LIMIT 1',
+    [turnoId, alumnoId]
+  );
+  if (rows.length > 0) return rows[0].id;
+  const id = crypto.randomUUID();
+  await db.query(
+    'INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at) VALUES ($1, $2, $3, $4, $5, NOW())',
+    [id, turnoId, alumnoId, semana, !!aPrueba]
+  );
+  return id;
+}
+
 async function ocupacionEfectivaSlotSemana(db, sucursalId, diaSemana, hora, semana, excludeLiberacionIds = []) {
   const turnos = await getTurnosEnSlot(db, sucursalId, diaSemana, hora);
   if (!turnos.length) return null;
@@ -6739,7 +6787,19 @@ app.post('/api/inscripciones-turno', async (req, res) => {
     if (turnoRows.length === 0) return res.status(404).json({ error: 'Turno no encontrado' });
     const esPrueba = aPrueba === true;
     const id = crypto.randomUUID();
+    let inscripcionId = id;
     await withCupoSlotLock(db, sid, turnoRows[0].dia_semana, turnoRows[0].hora, semanaDesde, async (client) => {
+      const { rows: exist } = await client.query(
+        'SELECT id FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2 LIMIT 1',
+        [turnoId, alumnoId]
+      );
+      if (exist.length > 0) {
+        inscripcionId = exist[0].id;
+        if (esPrueba) {
+          await client.query('UPDATE inscripciones_turno SET a_prueba = true WHERE id = $1', [exist[0].id]);
+        }
+        return;
+      }
       const ocupacionAntes = await ocupacionEfectivaSlotSemana(
         client,
         sid,
@@ -6747,10 +6807,7 @@ app.post('/api/inscripciones-turno', async (req, res) => {
         turnoRows[0].hora,
         semanaDesde
       );
-      await client.query(
-        'INSERT INTO inscripciones_turno (id, turno_id, alumno_id, semana_desde, a_prueba, created_at) VALUES ($1, $2, $3, $4, $5, NOW())',
-        [id, turnoId, alumnoId, semanaDesde, esPrueba]
-      );
+      inscripcionId = await asegurarInscripcionTurno(client, turnoId, alumnoId, semanaDesde, esPrueba);
       const ocupacionDespues = await ocupacionEfectivaSlotSemana(
         client,
         sid,
@@ -6764,7 +6821,7 @@ app.post('/api/inscripciones-turno', async (req, res) => {
         throw err;
       }
     });
-    res.status(201).json({ id, turnoId, alumnoId, semanaDesde, aPrueba: esPrueba, createdAt: new Date().toISOString() });
+    res.status(201).json({ id: inscripcionId, turnoId, alumnoId, semanaDesde, aPrueba: esPrueba, createdAt: new Date().toISOString() });
   } catch (e) {
     console.error(e);
     res.status(e.status || 500).json({ error: e.message });

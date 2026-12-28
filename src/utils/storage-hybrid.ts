@@ -288,12 +288,12 @@ export const storageHybrid = {
       if (b) return await b.turnos.getAll();
       return storage.turnos.getAll();
     },
-    add: async (turno: Turno): Promise<void> => {
+    add: async (turno: Turno & { semana?: string; semanaDesde?: string; aPrueba?: boolean }): Promise<void> => {
       const b = backend();
       if (b) await b.turnos.add(turno);
       else storage.turnos.add(turno);
     },
-    update: async (id: string, updates: Partial<Turno> & { semana?: string }): Promise<void> => {
+    update: async (id: string, updates: Partial<Turno> & { semana?: string; semanaDesde?: string; aPrueba?: boolean }): Promise<void> => {
       const b = backend();
       if (b) await b.turnos.update(id, updates);
       else storage.turnos.update(id, updates);

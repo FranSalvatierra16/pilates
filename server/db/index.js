@@ -26,7 +26,7 @@ export async function getPool() {
       databaseUrl.includes('railway') || databaseUrl.includes('amazonaws.com') || databaseUrl.includes('neon.tech')
         ? { rejectUnauthorized: false }
         : undefined,
-    max: 10,
+    max: 20,
     idleTimeoutMillis: 20_000,
     connectionTimeoutMillis: 8_000,
     allowExitOnIdle: false,

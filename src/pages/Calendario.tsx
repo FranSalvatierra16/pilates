@@ -384,7 +384,7 @@ const Calendario = () => {
       const data = await storageHybrid.recuperaciones.getBySemana(semanaVista);
       setRecuperaciones(data);
     } catch {
-      setRecuperaciones([]);
+      toast.error('No se pudieron cargar las recuperaciones. Recargá el calendario antes de anotar.');
     }
   };
 
@@ -393,7 +393,7 @@ const Calendario = () => {
       const data = await storageHybrid.liberacionesSemana.getBySemana(semanaVista);
       setLiberacionesSemana(data);
     } catch {
-      setLiberacionesSemana([]);
+      toast.error('No se pudieron cargar las liberaciones. Recargá el calendario antes de anotar.');
     }
   };
 
@@ -402,7 +402,7 @@ const Calendario = () => {
       const data = await storageHybrid.inscripcionesTurno.getAll();
       setInscripciones(data);
     } catch {
-      setInscripciones([]);
+      toast.error('No se pudieron cargar las inscripciones. Recargá el calendario antes de anotar.');
     }
   };
 

@@ -4,7 +4,7 @@ import { Turno, Alumno, Actividad, DIAS_SEMANA, Asistencia, EstadisticasAsistenc
 import { storage } from '../utils/storage';
 import { storageHybrid } from '../utils/storage-hybrid';
 import { storageApi } from '../utils/storage-api';
-import { formatDate, isCuotaVencida, isCuotaPorVencer, isCuotaVenceHoy, getFechaFromSemanaYDia, esCumpleanosEnFecha, hoyISO } from '../utils/date';
+import { formatDate, isCuotaVencida, isCuotaPorVencer, isCuotaVenceHoy, getFechaFromSemanaYDia, esCumpleanosEnFecha, hoyISO, getSemanaActual, getSemanaAnterior, getSemanaSiguiente, getRangoSemana, getSemanaFromDate, canonicalizarSemana, semanaDesdeAplica } from '../utils/date';
 import { avisosFicha } from '../data/fichaSalud';
 import { useToast } from '../components/ToastProvider';
 import { useAuth } from '../contexts/AuthContext';
@@ -104,57 +104,6 @@ const getFechasEntre = (desde: string, hasta: string) => {
 const useApi = () => import.meta.env.VITE_USE_API === 'true' || (import.meta.env.VITE_USE_API !== 'false' && import.meta.env.PROD);
 
 // Función para obtener el número de semana (YYYY-WW)
-const getSemanaActual = (): string => {
-  const hoy = new Date();
-  const año = hoy.getFullYear();
-  const inicioAño = new Date(año, 0, 1);
-  const dias = Math.floor((hoy.getTime() - inicioAño.getTime()) / (24 * 60 * 60 * 1000));
-  const semana = Math.ceil((dias + inicioAño.getDay() + 1) / 7);
-  return `${año}-${semana.toString().padStart(2, '0')}`;
-};
-
-const getSemanaAnterior = (semana: string): string => {
-  const [y, w] = semana.split('-').map(Number);
-  if (w <= 1) return `${y - 1}-52`;
-  return `${y}-${String(w - 1).padStart(2, '0')}`;
-};
-
-const getSemanaSiguiente = (semana: string): string => {
-  const [y, w] = semana.split('-').map(Number);
-  if (w >= 52) return `${y + 1}-01`;
-  return `${y}-${String(w + 1).padStart(2, '0')}`;
-};
-
-const getRangoSemana = (semana: string): string => {
-  const [y, w] = semana.split('-').map(Number);
-  const jan1 = new Date(y, 0, 1);
-  const dayOfJan1 = jan1.getDay();
-  const mondayOffset = dayOfJan1 === 0 ? 6 : dayOfJan1 - 1;
-  const mondayWeek1 = new Date(y, 0, 1 - mondayOffset);
-  const lunes = new Date(mondayWeek1);
-  lunes.setDate(lunes.getDate() + (w - 1) * 7);
-  const domingo = new Date(lunes);
-  domingo.setDate(domingo.getDate() + 6);
-  return `${lunes.getDate()} ${lunes.toLocaleDateString('es-AR', { month: 'short' })} - ${domingo.getDate()} ${domingo.toLocaleDateString('es-AR', { month: 'short' })} ${domingo.getFullYear()}`;
-};
-
-/** Dado una fecha, devuelve la semana (YYYY-WW) que la contiene (lunes a domingo) */
-const getSemanaFromDate = (fecha: Date): string => {
-  const d = new Date(fecha);
-  d.setHours(0, 0, 0, 0);
-  const day = d.getDay();
-  const diff = day === 0 ? 6 : day - 1;
-  const lunes = new Date(d);
-  lunes.setDate(lunes.getDate() - diff);
-  const y = lunes.getFullYear();
-  const jan1 = new Date(y, 0, 1);
-  const dayOfJan1 = jan1.getDay();
-  const mondayOffset = dayOfJan1 === 0 ? 6 : dayOfJan1 - 1;
-  const mondayWeek1 = new Date(y, 0, 1 - mondayOffset);
-  const semanas = Math.floor((lunes.getTime() - mondayWeek1.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1;
-  return `${y}-${semanas.toString().padStart(2, '0')}`;
-};
-
 const Calendario = () => {
   const toast = useToast();
   const [horariosManana, setHorariosManana] = useState<string[]>(horariosManana_DEFAULT);
@@ -165,7 +114,7 @@ const Calendario = () => {
   const [alumnosFiltrados, setAlumnosFiltrados] = useState<Alumno[]>([]);
   const [profesores, setProfesores] = useState<Profesor[]>([]);
   const [asistencias, setAsistencias] = useState<Asistencia[]>([]);
-  const [semanaVista, setSemanaVista] = useState(getSemanaActual);
+  const [semanaVista, setSemanaVista] = useState(() => canonicalizarSemana(getSemanaActual()));
   const [filtroBusqueda, setFiltroBusqueda] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [showModalEditarTurno, setShowModalEditarTurno] = useState(false);
@@ -763,7 +712,7 @@ const Calendario = () => {
     sourceTurnoId?: string;
   };
   const buscarLiberacionSemana = (turnoId: string, alumnoId: string, semana = semanaVista) =>
-    liberacionesSemana.find((item) => item.turnoId === turnoId && item.alumnoId === alumnoId && item.semana === semana);
+    liberacionesSemana.find((item) => item.turnoId === turnoId && item.alumnoId === alumnoId && canonicalizarSemana(item.semana) === canonicalizarSemana(semana));
 
   const contarOcupacionTurno = (items: AlumnoEnTurno[]) =>
     items.filter((item) => item.isRecuperacion || !item.liberadaSemana).length;
@@ -784,7 +733,7 @@ const Calendario = () => {
     const regulares: AlumnoEnTurno[] = turno.alumnoIds
       .filter(id => {
         const ins = inscripciones.find(i => i.turnoId === turno.id && i.alumnoId === id);
-        return !ins || ins.semanaDesde <= semanaVista;
+        return semanaDesdeAplica(ins?.semanaDesde, semanaVista);
       })
       .map(id => alumnos.find(a => a.id === id))
       .filter((a): a is Alumno => a !== undefined)
@@ -904,10 +853,10 @@ const Calendario = () => {
     const clasesFijas = turnos.filter((t) => {
       if (!t.alumnoIds.includes(alumnoId)) return false;
       const ins = inscripciones.find((i) => i.turnoId === t.id && i.alumnoId === alumnoId);
-      if (ins && ins.semanaDesde > semanaVista) return false;
+      if (ins && !semanaDesdeAplica(ins.semanaDesde, semanaVista)) return false;
       return !buscarLiberacionSemana(t.id, alumnoId);
     }).length;
-    const clasesRecuperacion = recuperaciones.filter((r) => r.alumnoId === alumnoId && r.semana === semanaVista).length;
+    const clasesRecuperacion = recuperaciones.filter((r) => r.alumnoId === alumnoId && canonicalizarSemana(r.semana) === canonicalizarSemana(semanaVista)).length;
     return clasesFijas + clasesRecuperacion;
   };
 
@@ -1592,7 +1541,7 @@ const Calendario = () => {
 
   const getAsistenciaSemana = (turnoId: string, alumnoId: string): Asistencia | undefined => {
     return asistencias.find(
-      (a) => a.turnoId === turnoId && a.alumnoId === alumnoId && a.semana === semanaVista
+      (a) => a.turnoId === turnoId && a.alumnoId === alumnoId && canonicalizarSemana(a.semana) === canonicalizarSemana(semanaVista)
     );
   };
 
@@ -1746,7 +1695,7 @@ const Calendario = () => {
 
     turnosDelAlumno.forEach(turno => {
       const asistencia = asistencias.find(
-        a => a.turnoId === turno.id && a.alumnoId === alumnoId && a.semana === semanaVista
+        a => a.turnoId === turno.id && a.alumnoId === alumnoId && canonicalizarSemana(a.semana) === canonicalizarSemana(semanaVista)
       );
       if (asistencia?.estado === 'asistio') {
         clasesAsistidas++;
@@ -1778,7 +1727,7 @@ const Calendario = () => {
     const regulares: AlumnoEnTurno[] = turno.alumnoIds
       .filter((id) => {
         const ins = inscripciones.find((i) => i.turnoId === turno.id && i.alumnoId === id);
-        return !ins || ins.semanaDesde <= semana;
+        return semanaDesdeAplica(ins?.semanaDesde, semana);
       })
       .map((id) => alumnos.find((a) => a.id === id))
       .filter((a): a is Alumno => a !== undefined)
@@ -1788,7 +1737,7 @@ const Calendario = () => {
           alumno,
           isRecuperacion: false,
           liberadaSemana: liberacionesDeSemana.some(
-            (item) => item.turnoId === turno.id && item.alumnoId === alumno.id && item.semana === semana
+            (item) => item.turnoId === turno.id && item.alumnoId === alumno.id && canonicalizarSemana(item.semana) === canonicalizarSemana(semana)
           ),
           aPrueba: !!ins?.aPrueba || !!alumno.aPrueba,
         };
@@ -2143,7 +2092,7 @@ const Calendario = () => {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setSemanaVista(getSemanaAnterior(semanaVista))}
+              onClick={() => setSemanaVista(canonicalizarSemana(getSemanaAnterior(semanaVista)))}
               className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 touch-manipulation"
               title="Semana anterior"
             >
@@ -2154,16 +2103,16 @@ const Calendario = () => {
             </span>
             <button
               type="button"
-              onClick={() => setSemanaVista(getSemanaSiguiente(semanaVista))}
+              onClick={() => setSemanaVista(canonicalizarSemana(getSemanaSiguiente(semanaVista)))}
               className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 touch-manipulation"
               title="Semana siguiente"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
-            {semanaVista !== getSemanaActual() && (
+            {canonicalizarSemana(semanaVista) !== getSemanaActual() && (
               <button
                 type="button"
-                onClick={() => setSemanaVista(getSemanaActual)}
+                onClick={() => setSemanaVista(canonicalizarSemana(getSemanaActual()))}
                 className="text-xs text-primary-600 hover:underline"
               >
                 Hoy
@@ -2177,7 +2126,7 @@ const Calendario = () => {
                 onChange={(e) => {
                   const val = e.target.value;
                   if (val) {
-                    setSemanaVista(getSemanaFromDate(new Date(val)));
+                    setSemanaVista(canonicalizarSemana(getSemanaFromDate(new Date(val))));
                   }
                 }}
                 className="input-field py-1.5 px-2 text-sm w-[140px]"
@@ -3439,7 +3388,7 @@ const Calendario = () => {
                     const yaRecuperacion = recuperaciones.some(
                       (r) =>
                         r.alumnoId === alumno.id &&
-                        r.semana === semanaVista &&
+                        canonicalizarSemana(r.semana) === canonicalizarSemana(semanaVista) &&
                         slotIds.includes(r.turnoId)
                     );
                     const yaAsignado = yaEnTurno || yaRecuperacion;

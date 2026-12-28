@@ -13,6 +13,17 @@ import { dirname, join } from 'path';
 import chatbotRouter from './chatbot/index.js';  
 import { getPool } from "./db/index.js";
 import { assertCuotaAlDiaParaRecuperar, normalizarDni, resolverConflictoDniAlumno } from './services/alumnos.js';
+import {
+  getSemanaActual,
+  getSemanaFromDate as getSemanaPortalDesdeDateCanon,
+  canonicalizarSemana,
+  semanasEquivalentes,
+  compararSemanas,
+  semanaDesdeAplica,
+  semanaPortalAnterior,
+  semanaPortalSiguiente,
+  canonicalizarSemanasEnDb,
+} from './week.js';
 
 
 const JWT_SECRET = process.env.JWT_SECRET || 'savia-pilates-secret-cambiar-en-produccion';
@@ -590,12 +601,14 @@ async function initSchema() {
     if (rows[0]?.reg) {
       console.log('Esquema ya existente; se omite schema.sql completo.');
       await seedAdminAndSucursal(db);
+      await canonicalizarSemanasEnDb(db).catch((e) => console.warn('Canonicalizar semanas:', e.message));
       return;
     }
     const schemaPath = join(__dirname, 'schema.sql');
     const schema = readFileSync(schemaPath, 'utf8');
     await queryWithRetry(db, schema, [], { retries: 0, timeoutMs: 120_000 });
     await seedAdminAndSucursal(db);
+    await canonicalizarSemanasEnDb(db).catch((e) => console.warn('Canonicalizar semanas:', e.message));
     console.log('Esquema de base de datos listo.');
   } catch (err) {
     console.error('Error al inicializar esquema:', err.message);
@@ -2751,11 +2764,12 @@ app.put('/api/sucursal/cierres-calendario', async (req, res) => {
     if (!sid) return res.status(403).json({ error: 'Acceso de sucursal requerido' });
     const b = req.body || {};
     const fecha = parseFechaPlanifParam((b.fecha || '').toString());
-    const semana = (b.semana || '').toString().trim();
+    const semanaRaw = (b.semana || '').toString().trim();
     if (!fecha) return res.status(400).json({ error: 'fecha inválida (YYYY-MM-DD)' });
-    if (!/^\d{4}-\d{1,2}$/.test(semana)) {
+    if (!/^\d{4}-\d{1,2}$/.test(semanaRaw)) {
       return res.status(400).json({ error: 'semana inválida (YYYY-WW)' });
     }
+    const semana = canonicalizarSemana(semanaRaw);
     const cerrarTodo = b.cerrarTodo === true;
     const { rows: horSuc } = await db.query(
       `SELECT hora_inicio_manana, hora_fin_manana, hora_inicio_tarde, hora_fin_tarde
@@ -2814,17 +2828,17 @@ app.put('/api/sucursal/cierres-calendario', async (req, res) => {
           'SELECT semana_desde FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2 LIMIT 1',
           [tid, aid]
         );
-        if (ins.length > 0 && ins[0].semana_desde > semana) continue;
+        if (ins.length > 0 && !semanaDesdeAplica(ins[0].semana_desde, semana)) continue;
         const { rows: lib } = await db.query(
-          'SELECT 1 FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3 LIMIT 1',
-          [tid, aid, semana]
+          'SELECT 1 FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3) LIMIT 1',
+          [tid, aid, semanasEquivalentes(semana)]
         );
         if (lib.length > 0) continue;
         afectados.add(String(aid));
       }
       const { rows: recs } = await db.query(
-        'SELECT alumno_id FROM recuperaciones WHERE turno_id = $1 AND semana = $2',
-        [tid, semana]
+        'SELECT alumno_id FROM recuperaciones WHERE turno_id = $1 AND semana = ANY($2)',
+        [tid, semanasEquivalentes(semana)]
       );
       for (const r of recs) {
         if (r.alumno_id) afectados.add(String(r.alumno_id));
@@ -3777,40 +3791,8 @@ app.put('/api/planificacion/planes/:id/items', async (req, res) => {
 });
 
 // --- Portal alumno (sin auth: por token o por DNI) ---
-function getSemanaActual() {
-  const d = new Date();
-  const año = d.getFullYear();
-  const inicioAño = new Date(año, 0, 1);
-  const dias = Math.floor((d - inicioAño) / (24 * 60 * 60 * 1000));
-  const semana = Math.ceil((dias + inicioAño.getDay() + 1) / 7);
-  return `${año}-${String(semana).padStart(2, '0')}`;
-}
-
-/** Semana ISO portal YYYY-WW (misma convención que getSemanaActual). */
-function semanaPortalAnterior(s) {
-  const [y, w] = String(s || '')
-    .split('-')
-    .map((x) => Number(x));
-  if (!y || Number.isNaN(w)) return s;
-  if (w <= 1) return `${y - 1}-52`;
-  return `${y}-${String(w - 1).padStart(2, '0')}`;
-}
-
-function semanaPortalSiguiente(s) {
-  const [y, w] = String(s || '')
-    .split('-')
-    .map((x) => Number(x));
-  if (!y || Number.isNaN(w)) return s;
-  if (w >= 52) return `${y + 1}-01`;
-  return `${y}-${String(w + 1).padStart(2, '0')}`;
-}
-
 function compareSemanaPortal(a, b) {
-  const [ya, wa] = String(a).split('-').map(Number);
-  const [yb, wb] = String(b).split('-').map(Number);
-  if (ya !== yb) return ya < yb ? -1 : ya > yb ? 1 : 0;
-  if (wa !== wb) return wa < wb ? -1 : wa > wb ? 1 : 0;
-  return 0;
+  return compararSemanas(a, b);
 }
 
 function goBackSemanasPortal(s, n) {
@@ -3823,10 +3805,10 @@ function goBackSemanasPortal(s, n) {
 function normalizarSemanaPortal(s) {
   const raw = String(s || '').trim();
   const m = raw.match(/^(\d{4})-(\d{1,2})$/);
-  if (!m) return raw;
+  if (!m) return canonicalizarSemana(raw);
   const w = Number(m[2]);
   if (!Number.isFinite(w) || w < 1 || w > 53) return raw;
-  return `${m[1]}-${String(w).padStart(2, '0')}`;
+  return canonicalizarSemana(`${m[1]}-${String(w).padStart(2, '0')}`);
 }
 
 /** La más reciente de dos semanas YYYY-WW (misma convención que getSemanaActual). */
@@ -3836,20 +3818,7 @@ function semanaPortalLater(a, b) {
 
 /** Semana ISO portal que contiene la fecha local (alineado con src/utils/date getSemanaFromDate). */
 function getSemanaPortalDesdeDate(d) {
-  const dt = d instanceof Date ? new Date(d.getTime()) : new Date(d);
-  if (Number.isNaN(dt.getTime())) return null;
-  dt.setHours(0, 0, 0, 0);
-  const day = dt.getDay();
-  const diff = day === 0 ? 6 : day - 1;
-  const lunes = new Date(dt);
-  lunes.setDate(lunes.getDate() - diff);
-  const y = lunes.getFullYear();
-  const jan1 = new Date(y, 0, 1);
-  const dayOfJan1 = jan1.getDay();
-  const mondayOffset = dayOfJan1 === 0 ? 6 : dayOfJan1 - 1;
-  const mondayWeek1 = new Date(y, 0, 1 - mondayOffset);
-  const semanas = Math.floor((lunes.getTime() - mondayWeek1.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1;
-  return `${y}-${String(semanas).padStart(2, '0')}`;
+  return getSemanaPortalDesdeDateCanon(d);
 }
 
 /** Cantidad de semanas [a,b] inclusive en el calendario portal. */
@@ -4134,8 +4103,8 @@ async function ocupacionEfectivaSlotSemana(db, sucursalId, diaSemana, hora, sema
   const insMap = new Map(insRows.map((r) => [`${r.turno_id}:${r.alumno_id}`, r.semana_desde]));
 
   const { rows: libRows } = await db.query(
-    'SELECT id, turno_id, alumno_id FROM liberaciones_semana WHERE turno_id = ANY($1::text[]) AND semana = $2',
-    [turnoIds, semana]
+    'SELECT id, turno_id, alumno_id FROM liberaciones_semana WHERE turno_id = ANY($1::text[]) AND semana = ANY($2)',
+    [turnoIds, semanasEquivalentes(semana)]
   );
   const libPorTurnoAlumno = new Set();
   for (const row of libRows) {
@@ -4144,8 +4113,8 @@ async function ocupacionEfectivaSlotSemana(db, sucursalId, diaSemana, hora, sema
   }
 
   const { rows: recRows } = await db.query(
-    'SELECT id, alumno_id FROM recuperaciones WHERE turno_id = ANY($1::text[]) AND semana = $2',
-    [turnoIds, semana]
+    'SELECT id, alumno_id FROM recuperaciones WHERE turno_id = ANY($1::text[]) AND semana = ANY($2)',
+    [turnoIds, semanasEquivalentes(semana)]
   );
 
   const candidateIds = new Set();
@@ -4170,7 +4139,7 @@ async function ocupacionEfectivaSlotSemana(db, sucursalId, diaSemana, hora, sema
       const aid = String(raw);
       if (!validAlumnoSet.has(aid)) continue;
       const desde = insMap.get(`${t.id}:${aid}`);
-      if (desde && String(desde) > String(semana)) continue;
+      if (desde && !semanaDesdeAplica(desde, semana)) continue;
       if (libPorTurnoAlumno.has(`${t.id}:${aid}`)) continue;
       fijosOcupados.add(aid);
     }
@@ -4222,7 +4191,7 @@ function ocupacionEfectivaMemoria(turno, semana, insDesdePorTurnoAlumno, libRows
     const aid = String(raw);
     if (!validAlumnoSet.has(aid)) continue;
     const desde = insDesdePorTurnoAlumno.get(`${tid}:${aid}`);
-    if (desde != null && String(desde) > String(semana)) continue;
+    if (desde != null && !semanaDesdeAplica(desde, semana)) continue;
     if (!libAlumnos.has(aid)) ocupados.add(aid);
   }
   for (const r of recRows) {
@@ -4232,7 +4201,8 @@ function ocupacionEfectivaMemoria(turno, semana, insDesdePorTurnoAlumno, libRows
   return ocupados.size;
 }
 
-async function computePortalPackWeek(db, alumno, semanaW, turnoRows) {
+async function computePortalPackWeek(db, alumno, semanaWRaw, turnoRows) {
+  const semanaW = canonicalizarSemana(semanaWRaw);
   const { rows: insRows } = await db.query(
     'SELECT turno_id, alumno_id, semana_desde FROM inscripciones_turno WHERE alumno_id = $1',
     [alumno.id]
@@ -4248,19 +4218,20 @@ async function computePortalPackWeek(db, alumno, semanaW, turnoRows) {
   );
   const consumedLiberacionCount = libCreditUseRows.length;
   const outstandingLiberacionIds = new Set(allLibRows.slice(consumedLiberacionCount).map((r) => r.id));
-  const libRows = allLibRows.filter((r) => r.semana === semanaW);
+  const aliasesSemanaW = new Set(semanasEquivalentes(semanaW));
+  const libRows = allLibRows.filter((r) => aliasesSemanaW.has(r.semana) || canonicalizarSemana(r.semana) === canonicalizarSemana(semanaW));
   const outstandingLibRows = libRows.filter((r) => outstandingLiberacionIds.has(r.id));
   const libByTurno = new Map(libRows.map((r) => [r.turno_id, r]));
   const candidatosClasesFijas = turnoRows.filter((t) => {
     const ids = t.alumno_ids || [];
     if (!ids.includes(alumno.id)) return false;
     const ins = insByTurno.get(t.id);
-    return (!ins || ins.semana_desde <= semanaW) && !libByTurno.has(t.id);
+    return (!ins || semanaDesdeAplica(ins.semana_desde, semanaW)) && !libByTurno.has(t.id);
   });
   const clasesFijasSemana = dedupeTurnosPorFranjaHoraria(candidatosClasesFijas).length;
   const { rows: recRows } = await db.query(
-    'SELECT id, turno_id, usa_credito, origen_credito FROM recuperaciones WHERE alumno_id = $1 AND semana = $2',
-    [alumno.id, semanaW]
+    'SELECT id, turno_id, usa_credito, origen_credito FROM recuperaciones WHERE alumno_id = $1 AND semana = ANY($2)',
+    [alumno.id, semanasEquivalentes(semanaW)]
   );
   return {
     clasesFijasSemana,
@@ -4422,7 +4393,7 @@ async function getClasesFijasActivasSemana(db, alumno, semanaVista) {
     const ids = t.alumno_ids || [];
     if (!ids.includes(alumno.id)) return false;
     const ins = insByTurno.get(t.id);
-    return !ins || ins.semana_desde <= semanaVista;
+    return semanaDesdeAplica(ins?.semana_desde, semanaVista);
   });
   return dedupeTurnosPorFranjaHoraria(candidatos).length;
 }
@@ -4431,7 +4402,7 @@ function alumnoActivoEnTurnoSemana(turno, alumnoId, semanaVista, insByTurnoAlumn
   const alumnoIds = turno.alumno_ids || [];
   if (!alumnoIds.includes(alumnoId)) return false;
   const ins = insByTurnoAlumno.get(`${turno.id}:${alumnoId}`);
-  return !ins || ins.semana_desde <= semanaVista;
+  return semanaDesdeAplica(ins?.semana_desde, semanaVista);
 }
 
 /** Misma franja (día + hora + título): un solo turno representativo (id menor, estable). */
@@ -4463,7 +4434,7 @@ function getAlumnosActivosTurnoSemana(turno, semanaVista, insByTurnoAlumno) {
   const alumnoIds = turno.alumno_ids || [];
   return alumnoIds.filter((alumnoId) => {
     const ins = insByTurnoAlumno.get(`${turno.id}:${alumnoId}`);
-    return !ins || ins.semana_desde <= semanaVista;
+    return semanaDesdeAplica(ins?.semana_desde, semanaVista);
   });
 }
 
@@ -4479,7 +4450,7 @@ app.get('/api/alumno-portal', async (req, res) => {
     const esRecuperar = modo === 'recuperar';
     const semanaHoy = getSemanaActual();
     // Recuperar: siempre semana actual (ignoramos "próxima" si llega por query).
-    const semanaVista = esRecuperar ? semanaHoy : (semanaParam || '');
+    const semanaVista = esRecuperar ? semanaHoy : canonicalizarSemana(semanaParam || semanaHoy);
     const resolved = await resolveAlumnoPortal(db, { token, dni, sucursalId });
     if (resolved.error) {
       if (resolved.sucursales) return res.status(400).json({ error: resolved.message, sucursales: resolved.sucursales });
@@ -4553,12 +4524,12 @@ app.get('/api/alumno-portal', async (req, res) => {
       const recRows = ctx.recuperacionesSemana;
       const turnoIdsAll = turnoRows.map((row) => row.id);
       const { rows: libAll } = await db.query(
-        'SELECT turno_id, alumno_id FROM liberaciones_semana WHERE turno_id = ANY($1) AND semana = $2',
-        [turnoIdsAll, semanaVista]
+        'SELECT turno_id, alumno_id FROM liberaciones_semana WHERE turno_id = ANY($1) AND semana = ANY($2)',
+        [turnoIdsAll, semanasEquivalentes(semanaVista)]
       );
       const { rows: recAll } = await db.query(
-        'SELECT turno_id, alumno_id FROM recuperaciones WHERE turno_id = ANY($1) AND semana = $2',
-        [turnoIdsAll, semanaVista]
+        'SELECT turno_id, alumno_id FROM recuperaciones WHERE turno_id = ANY($1) AND semana = ANY($2)',
+        [turnoIdsAll, semanasEquivalentes(semanaVista)]
       );
       const libRowsPorTurno = new Map();
       for (const row of libAll) {
@@ -5439,7 +5410,7 @@ app.post('/api/alumno-portal/inscribir-recuperacion', async (req, res) => {
     } catch (e) {
       return res.status(e.status || 400).json({ error: e.message || 'Cuota vencida.' });
     }
-    let semanaVista = (semana || '').toString().trim() || getSemanaActual();
+    let semanaVista = canonicalizarSemana((semana || '').toString().trim() || getSemanaActual());
     const { rows: turnoRows } = await db.query('SELECT id, alumno_ids, cupo, dia_semana, hora, bloquear_recuperar FROM turnos WHERE id = $1 AND sucursal_id = $2', [turnoId, alumno.sucursal_id]);
     if (turnoRows.length === 0) return res.status(404).json({ error: 'Turno no encontrado' });
     if (turnoRows[0].bloquear_recuperar) {
@@ -5452,8 +5423,8 @@ app.post('/api/alumno-portal/inscribir-recuperacion', async (req, res) => {
       [alumno.sucursal_id]
     );
     const { rows: exist } = await db.query(
-      'SELECT id FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = $3',
-      [alumno.id, turnoId, semanaVista]
+      'SELECT id FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3)',
+      [alumno.id, turnoId, semanasEquivalentes(semanaVista)]
     );
     if (exist.length > 0) return res.json({ ok: true, message: 'Ya estás anotado para recuperar esta semana' });
     const ctx = await getPortalRecuperacionContext(db, alumno, semanaVista, allTurnoRows);
@@ -5464,7 +5435,7 @@ app.post('/api/alumno-portal/inscribir-recuperacion', async (req, res) => {
     const cupoPackSemana = ctx.clasesPorSemana != null ? ctx.clasesPorSemana + arrastrePack : null;
     const liberacionPropia = ctx.liberacionesSemana.find((l) => l.turno_id === turnoId);
     const insPropia = ctx.inscripcionesByTurno.get(turnoId);
-    const esClaseFijaPropia = (turnoRows[0].alumno_ids || []).includes(alumno.id) && (!insPropia || insPropia.semana_desde <= semanaVista);
+    const esClaseFijaPropia = (turnoRows[0].alumno_ids || []).includes(alumno.id) && semanaDesdeAplica(insPropia?.semana_desde, semanaVista);
     if (esClaseFijaPropia && !liberacionPropia) {
       return res.status(400).json({ error: 'Esa ya es una clase fija tuya de esa semana. Si vas a faltar, primero liberala.' });
     }
@@ -5530,7 +5501,7 @@ app.post('/api/alumno-portal/liberar-recuperacion', async (req, res) => {
     if (resolved.error) return res.status(resolved.error).json({ error: resolved.message });
     const alumno = resolved.alumno;
     let turnoIdParaPush = turnoId;
-    let semanaObjetivo = (semanaBody || '').toString().trim() || getSemanaActual();
+    let semanaObjetivo = canonicalizarSemana((semanaBody || '').toString().trim() || getSemanaActual());
     let devolvioCredito = false;
     if (recuperacionId) {
       const { rows: recRow } = await db.query('SELECT turno_id, usa_credito, semana FROM recuperaciones WHERE id = $1 AND alumno_id = $2', [recuperacionId, alumno.id]);
@@ -5557,13 +5528,13 @@ app.post('/api/alumno-portal/liberar-recuperacion', async (req, res) => {
         await assertTurnoNoCerradoExcepcional(db, alumno.sucursal_id, semana, turnoRows[0], 'liberar');
       }
       const { rows: recRows } = await db.query(
-        'SELECT id, usa_credito FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = $3',
-        [alumno.id, turnoId, semana]
+        'SELECT id, usa_credito FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3)',
+        [alumno.id, turnoId, semanasEquivalentes(semana)]
       );
       devolvioCredito = recRows.some((r) => !!r.usa_credito);
       const { rowCount } = await db.query(
-        'DELETE FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = $3',
-        [alumno.id, turnoId, semana]
+        'DELETE FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3)',
+        [alumno.id, turnoId, semanasEquivalentes(semana)]
       );
       if (rowCount === 0) return res.status(404).json({ error: 'No estabas anotado para recuperar' });
     } else {
@@ -5622,7 +5593,7 @@ app.post('/api/alumno-portal/liberar-clase-semana', async (req, res) => {
     });
     if (resolved.error) return res.status(resolved.error).json({ error: resolved.message });
     const alumno = resolved.alumno;
-    let semanaVista = (semana || '').toString().trim() || getSemanaActual();
+    let semanaVista = canonicalizarSemana((semana || '').toString().trim() || getSemanaActual());
     const { rows: turnoRows } = await db.query(
       'SELECT id, alumno_ids, dia_semana, hora, titulo FROM turnos WHERE id = $1 AND sucursal_id = $2',
       [turnoId, alumno.sucursal_id]
@@ -5637,12 +5608,12 @@ app.post('/api/alumno-portal/liberar-clase-semana', async (req, res) => {
       'SELECT semana_desde FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2 LIMIT 1',
       [turnoId, alumno.id]
     );
-    if (insRows.length > 0 && insRows[0].semana_desde > semanaVista) {
+    if (insRows.length > 0 && !semanaDesdeAplica(insRows[0].semana_desde, semanaVista)) {
       return res.status(400).json({ error: 'Todavía no tenés esa clase asignada en esa semana.' });
     }
     const { rows: libRows } = await db.query(
-      'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3',
-      [turnoId, alumno.id, semanaVista]
+      'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3)',
+      [turnoId, alumno.id, semanasEquivalentes(semanaVista)]
     );
     if (libRows.length > 0) return res.json({ ok: true, liberacionId: libRows[0].id });
     const id = crypto.randomUUID();
@@ -5698,7 +5669,7 @@ app.post('/api/alumno-portal/restaurar-clase-semana', async (req, res) => {
     });
     if (resolved.error) return res.status(resolved.error).json({ error: resolved.message });
     const alumno = resolved.alumno;
-    let semanaVista = (semana || '').toString().trim() || getSemanaActual();
+    let semanaVista = canonicalizarSemana((semana || '').toString().trim() || getSemanaActual());
     const turnoIdTarget = (turnoId || '').toString().trim();
     const liberacionIdTrim = (liberacionId || '').toString().trim();
     let turnoIdDesdeLiberacion = '';
@@ -5709,7 +5680,7 @@ app.post('/api/alumno-portal/restaurar-clase-semana', async (req, res) => {
       );
       if (libRowPre.length === 0) return res.status(404).json({ error: 'Liberación no encontrada' });
       turnoIdDesdeLiberacion = libRowPre[0].turno_id;
-      if (libRowPre[0].semana) semanaVista = libRowPre[0].semana;
+      if (libRowPre[0].semana) semanaVista = canonicalizarSemana(libRowPre[0].semana);
     }
     const { rows: allTurnoRows } = await db.query(
       'SELECT id, alumno_ids, dia_semana, hora, titulo FROM turnos WHERE sucursal_id = $1',
@@ -5761,8 +5732,8 @@ app.post('/api/alumno-portal/restaurar-clase-semana', async (req, res) => {
       await validarTiempoPortal(db, alumno.sucursal_id, { accion: 'anotarse', semana: semanaVista, turno: t });
       await assertTurnoNoCerradoExcepcional(db, alumno.sucursal_id, semanaVista, t);
       const { rows: libIdsRows } = await db.query(
-        'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3',
-        [turnoIdTarget, alumno.id, semanaVista]
+        'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3)',
+        [turnoIdTarget, alumno.id, semanasEquivalentes(semanaVista)]
       );
       const excludeLibIds = libIdsRows.map((r) => r.id);
       const oCup = await ocupacionEfectivaTurnoSemana(db, turnoIdTarget, semanaVista, alumno.sucursal_id, excludeLibIds);
@@ -5771,8 +5742,8 @@ app.post('/api/alumno-portal/restaurar-clase-semana', async (req, res) => {
         return res.status(400).json({ error: 'No se puede volver a tomar la clase porque ya no hay cupo.' });
       }
       ({ rowCount } = await db.query(
-        'DELETE FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3',
-        [turnoIdTarget, alumno.id, semanaVista]
+        'DELETE FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3)',
+        [turnoIdTarget, alumno.id, semanasEquivalentes(semanaVista)]
       ));
     } else {
       return res.status(400).json({ error: 'Falta turnoId o liberacionId' });
@@ -6203,7 +6174,7 @@ app.get('/api/asistencias', async (req, res) => {
       alumnoId: r.alumno_id,
       estado: r.estado,
       creditoOtorgado: r.credito_otorgado === true,
-      semana: r.semana,
+      semana: canonicalizarSemana(r.semana),
       createdAt: r.created_at?.toISOString?.() ?? r.created_at,
     })));
   } catch (e) {
@@ -6217,8 +6188,8 @@ app.get('/api/asistencias/by-semana/:semana', async (req, res) => {
     const db = await getPool();
     if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
     const { rows } = await db.query(
-      'SELECT asi.* FROM asistencias asi JOIN turnos t ON asi.turno_id = t.id WHERE asi.semana = $1 AND t.sucursal_id = $2',
-      [req.params.semana, req.user.sucursalId]
+      'SELECT asi.* FROM asistencias asi JOIN turnos t ON asi.turno_id = t.id WHERE asi.semana = ANY($1) AND t.sucursal_id = $2',
+      [semanasEquivalentes(req.params.semana), req.user.sucursalId]
     );
     res.json(rows.map((r) => ({
       id: r.id,
@@ -6226,7 +6197,7 @@ app.get('/api/asistencias/by-semana/:semana', async (req, res) => {
       alumnoId: r.alumno_id,
       estado: r.estado,
       creditoOtorgado: r.credito_otorgado === true,
-      semana: r.semana,
+      semana: canonicalizarSemana(r.semana),
       createdAt: r.created_at?.toISOString?.() ?? r.created_at,
     })));
   } catch (e) {
@@ -6242,7 +6213,7 @@ app.post('/api/asistencias', async (req, res) => {
     const b = req.body;
     await db.query(
       'INSERT INTO asistencias (id, turno_id, alumno_id, estado, credito_otorgado, semana, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [b.id, b.turnoId, b.alumnoId, b.estado || null, b.creditoOtorgado === true, b.semana, b.createdAt || new Date().toISOString()]
+      [b.id, b.turnoId, b.alumnoId, b.estado || null, b.creditoOtorgado === true, canonicalizarSemana(b.semana), b.createdAt || new Date().toISOString()]
     );
     res.status(201).json({ ok: true });
   } catch (e) {
@@ -6287,7 +6258,7 @@ app.delete('/api/asistencias/by-semana/:semana', async (req, res) => {
   try {
     const db = await getPool();
     if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
-    await db.query('DELETE FROM asistencias WHERE semana = $1', [req.params.semana]);
+    await db.query('DELETE FROM asistencias WHERE semana = ANY($1)', [semanasEquivalentes(req.params.semana)]);
     res.json({ ok: true });
   } catch (e) {
     console.error(e);
@@ -6305,10 +6276,10 @@ app.get('/api/recuperaciones/by-semana/:semana', async (req, res) => {
       `SELECT r.id, r.turno_id AS "turnoId", r.alumno_id AS "alumnoId", r.semana, r.usa_credito AS "usaCredito", r.created_at AS "createdAt"
        FROM recuperaciones r
        JOIN turnos t ON r.turno_id = t.id AND t.sucursal_id = $1
-       WHERE r.semana = $2`,
-      [sid, req.params.semana]
+       WHERE r.semana = ANY($2)`,
+      [sid, semanasEquivalentes(req.params.semana)]
     );
-    res.json(rows);
+    res.json(rows.map((r) => ({ ...r, semana: canonicalizarSemana(r.semana) })));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -6324,10 +6295,10 @@ app.get('/api/liberaciones-semana/by-semana/:semana', async (req, res) => {
       `SELECT l.id, l.turno_id AS "turnoId", l.alumno_id AS "alumnoId", l.semana, l.created_at AS "createdAt"
        FROM liberaciones_semana l
        JOIN turnos t ON l.turno_id = t.id AND t.sucursal_id = $1
-       WHERE l.semana = $2`,
-      [sid, req.params.semana]
+       WHERE l.semana = ANY($2)`,
+      [sid, semanasEquivalentes(req.params.semana)]
     );
-    res.json(rows);
+    res.json(rows.map((r) => ({ ...r, semana: canonicalizarSemana(r.semana) })));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -6339,8 +6310,9 @@ app.post('/api/liberaciones-semana', async (req, res) => {
     const db = await getPool();
     if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
     const sid = req.user?.sucursalId;
-    const { turnoId, alumnoId, semana } = req.body || {};
-    if (!turnoId || !alumnoId || !semana) {
+    const { turnoId, alumnoId, semana: semanaRaw } = req.body || {};
+    const semana = canonicalizarSemana(semanaRaw);
+    if (!turnoId || !alumnoId || !semanaRaw) {
       return res.status(400).json({ error: 'Faltan turnoId, alumnoId o semana' });
     }
     const { rows: turnoRows } = await db.query(
@@ -6362,12 +6334,12 @@ app.post('/api/liberaciones-semana', async (req, res) => {
       'SELECT semana_desde FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2 LIMIT 1',
       [turnoId, alumnoId]
     );
-    if (insRows.length > 0 && insRows[0].semana_desde > semana) {
+    if (insRows.length > 0 && !semanaDesdeAplica(insRows[0].semana_desde, semana)) {
       return res.status(400).json({ error: 'El alumno todavía no tiene esa clase asignada en esa semana.' });
     }
     const { rows: libRows } = await db.query(
-      'SELECT id, turno_id AS "turnoId", alumno_id AS "alumnoId", semana, created_at AS "createdAt" FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3',
-      [turnoId, alumnoId, semana]
+      'SELECT id, turno_id AS "turnoId", alumno_id AS "alumnoId", semana, created_at AS "createdAt" FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3)',
+      [turnoId, alumnoId, semanasEquivalentes(semana)]
     );
     if (libRows.length > 0) return res.json(libRows[0]);
     const id = crypto.randomUUID();
@@ -6412,7 +6384,7 @@ app.delete('/api/liberaciones-semana/:id', async (req, res) => {
       actividad_id: lib.actividad_id,
       clases_para_recuperar: lib.clases_para_recuperar,
     };
-    const semanaVista = lib.semana;
+    const semanaVista = canonicalizarSemana(lib.semana);
     const { rows: allTurnoRows } = await db.query(
       'SELECT id, alumno_ids, dia_semana, hora, titulo FROM turnos WHERE sucursal_id = $1',
       [sid]
@@ -6447,8 +6419,9 @@ app.post('/api/recuperaciones', async (req, res) => {
     const db = await getPool();
     if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
     const sid = req.user?.sucursalId;
-    const { turnoId, alumnoId, semana, usaCredito } = req.body || {};
-    if (!turnoId || !alumnoId || !semana) return res.status(400).json({ error: 'Faltan turnoId, alumnoId o semana' });
+    const { turnoId, alumnoId, semana: semanaRaw, usaCredito } = req.body || {};
+    const semana = canonicalizarSemana(semanaRaw);
+    if (!turnoId || !alumnoId || !semanaRaw) return res.status(400).json({ error: 'Faltan turnoId, alumnoId o semana' });
     const { rows: turnoRows } = await db.query(
       'SELECT id, dia_semana, hora FROM turnos WHERE id = $1 AND sucursal_id = $2',
       [turnoId, sid]
@@ -6467,8 +6440,8 @@ app.post('/api/recuperaciones', async (req, res) => {
     });
     const turnoIdFinal = sorted.length ? sorted[0].id : turnoId;
     const { rows: dupRec } = await db.query(
-      'SELECT id FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = $3 LIMIT 1',
-      [alumnoId, turnoIdFinal, semana]
+      'SELECT id FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3) LIMIT 1',
+      [alumnoId, turnoIdFinal, semanasEquivalentes(semana)]
     );
     if (dupRec.length > 0) {
       return res.json({ id: dupRec[0].id, turnoId: turnoIdFinal, alumnoId, semana, usaCredito: !!usaCredito });
@@ -6522,12 +6495,12 @@ app.delete('/api/recuperaciones/by-semana/:semana', async (req, res) => {
     const { rows: affectedRows } = await db.query(
       `SELECT DISTINCT r.alumno_id FROM recuperaciones r
        JOIN turnos t ON r.turno_id = t.id AND t.sucursal_id = $1
-       WHERE r.semana = $2`,
-      [sid, req.params.semana]
+       WHERE r.semana = ANY($2)`,
+      [sid, semanasEquivalentes(req.params.semana)]
     );
     await db.query(
-      'DELETE FROM recuperaciones r USING turnos t WHERE r.turno_id = t.id AND t.sucursal_id = $1 AND r.semana = $2',
-      [sid, req.params.semana]
+      'DELETE FROM recuperaciones r USING turnos t WHERE r.turno_id = t.id AND t.sucursal_id = $1 AND r.semana = ANY($2)',
+      [sid, semanasEquivalentes(req.params.semana)]
     );
     for (const row of affectedRows) {
       await invalidateActividadArrastrePortal(db, row.alumno_id);
@@ -6552,7 +6525,7 @@ app.get('/api/inscripciones-turno', async (req, res) => {
        JOIN turnos t ON i.turno_id = t.id AND t.sucursal_id = $1`,
       [sid]
     );
-    res.json(rows);
+    res.json(rows.map((r) => ({ ...r, semanaDesde: canonicalizarSemana(r.semanaDesde) })));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -6564,8 +6537,9 @@ app.post('/api/inscripciones-turno', async (req, res) => {
     const db = await getPool();
     if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
     const sid = req.user?.sucursalId;
-    const { turnoId, alumnoId, semanaDesde, aPrueba } = req.body || {};
-    if (!turnoId || !alumnoId || !semanaDesde) return res.status(400).json({ error: 'Faltan turnoId, alumnoId o semanaDesde' });
+    const { turnoId, alumnoId, semanaDesde: semanaDesdeRaw, aPrueba } = req.body || {};
+    const semanaDesde = canonicalizarSemana(semanaDesdeRaw);
+    if (!turnoId || !alumnoId || !semanaDesdeRaw) return res.status(400).json({ error: 'Faltan turnoId, alumnoId o semanaDesde' });
     const { rows: turnoRows } = await db.query('SELECT id FROM turnos WHERE id = $1 AND sucursal_id = $2', [turnoId, sid]);
     if (turnoRows.length === 0) return res.status(404).json({ error: 'Turno no encontrado' });
     const esPrueba = aPrueba === true;

@@ -3,7 +3,7 @@ import { Check, HeartPulse, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { storageHybrid } from '../utils/storage-hybrid';
 import { avisosFicha } from '../data/fichaSalud';
-import { getSemanaActual } from '../utils/date';
+import { getSemanaActual, semanaDesdeAplica } from '../utils/date';
 import type { Alumno, Asistencia, InscripcionTurno, LiberacionSemana, Recuperacion, Turno } from '../types';
 import { DIAS_SEMANA } from '../types';
 
@@ -82,7 +82,7 @@ export default function Hoy() {
         const alumno = alumnoDe(id);
         if (!alumno) continue;
         const ins = inscripciones.find((i) => i.turnoId === turno.id && i.alumnoId === id);
-        if (ins && ins.semanaDesde > semana) continue;
+        if (ins && !semanaDesdeAplica(ins.semanaDesde, semana)) continue;
         const nombre = `${alumno.nombre} ${alumno.apellido}`.trim();
         const liberada = liberaciones.some((l) => l.turnoId === turno.id && l.alumnoId === id);
         if (liberada) {

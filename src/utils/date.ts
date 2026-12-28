@@ -1,25 +1,56 @@
 import { format, parseISO, isBefore, isAfter, isSameDay, addMonths } from 'date-fns';
 
-/** Semana actual (YYYY-WW) */
+function parseSemana(raw: string): { y: number; w: number } | null {
+  const m = String(raw || '')
+    .trim()
+    .match(/^(\d{4})-(\d{1,2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const w = Number(m[2]);
+  if (!Number.isFinite(y) || !Number.isFinite(w) || w < 1 || w > 53) return null;
+  return { y, w };
+}
+
+/** Semana actual (YYYY-WW), alineada al lunes de esa semana. */
 export function getSemanaActual(): string {
-  const hoy = new Date();
-  const año = hoy.getFullYear();
-  const inicioAño = new Date(año, 0, 1);
-  const dias = Math.floor((hoy.getTime() - inicioAño.getTime()) / (24 * 60 * 60 * 1000));
-  const semana = Math.ceil((dias + inicioAño.getDay() + 1) / 7);
-  return `${año}-${semana.toString().padStart(2, '0')}`;
+  return getSemanaFromDate(new Date());
+}
+
+/** ID canónico: misma semana = mismo código, aunque cruce de año (2027-01 → 2026-53). */
+export function canonicalizarSemana(raw: string): string {
+  const parsed = parseSemana(raw);
+  if (!parsed) return String(raw || '').trim() || getSemanaActual();
+  const lunes = getFechaFromSemanaYDia(`${parsed.y}-${String(parsed.w).padStart(2, '0')}`, 0);
+  const [yy, mm, dd] = lunes.split('-').map(Number);
+  return getSemanaFromDate(new Date(yy, (mm ?? 1) - 1, dd ?? 1));
+}
+
+export function compararSemanas(a: string, b: string): number {
+  const fa = getFechaFromSemanaYDia(canonicalizarSemana(a), 0);
+  const fb = getFechaFromSemanaYDia(canonicalizarSemana(b), 0);
+  if (fa === fb) return 0;
+  return fa < fb ? -1 : 1;
+}
+
+export function semanaDesdeAplica(semanaDesde: string | undefined | null, semanaVista: string): boolean {
+  if (!semanaDesde) return true;
+  return compararSemanas(semanaDesde, semanaVista) <= 0;
 }
 
 export function getSemanaAnterior(semana: string): string {
-  const [y, w] = semana.split('-').map(Number);
-  if (w <= 1) return `${y - 1}-52`;
-  return `${y}-${String(w - 1).padStart(2, '0')}`;
+  const lunes = getFechaFromSemanaYDia(canonicalizarSemana(semana), 0);
+  const [y, m, d] = lunes.split('-').map(Number);
+  const prev = new Date(y, (m ?? 1) - 1, d ?? 1);
+  prev.setDate(prev.getDate() - 7);
+  return getSemanaFromDate(prev);
 }
 
 export function getSemanaSiguiente(semana: string): string {
-  const [y, w] = semana.split('-').map(Number);
-  if (w >= 52) return `${y + 1}-01`;
-  return `${y}-${String(w + 1).padStart(2, '0')}`;
+  const lunes = getFechaFromSemanaYDia(canonicalizarSemana(semana), 0);
+  const [y, m, d] = lunes.split('-').map(Number);
+  const next = new Date(y, (m ?? 1) - 1, d ?? 1);
+  next.setDate(next.getDate() + 7);
+  return getSemanaFromDate(next);
 }
 
 export function getRangoSemana(semana: string): string {

@@ -7,6 +7,7 @@ import {
   getFechaFromSemanaYDia,
   listarCuposDisponibles,
 } from './turnos.js';
+import { canonicalizarSemana } from '../week.js';
 import { avisarProfesorChatbot } from './whatsapp.js';
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -166,7 +167,7 @@ export async function registrarAlumnoNuevo({
     }
   }
 
-  const semanaVista = String(semana || '').trim() || getSemanaActual();
+  const semanaVista = canonicalizarSemana(String(semana || '').trim() || getSemanaActual());
 
   const { rows: turnoRows } = await db.query(
     'SELECT id, dia_semana, hora, titulo, cupo, alumno_ids FROM turnos WHERE id = $1 AND sucursal_id = $2',

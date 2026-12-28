@@ -3,7 +3,7 @@ import { Search, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
 import { Alumno, Actividad } from '../types';
 import { storage } from '../utils/storage';
 import { storageHybrid } from '../utils/storage-hybrid';
-import { isCuotaVencida, isCuotaVenceHoy, formatDate, getSemanaActual } from '../utils/date';
+import { isCuotaVencida, isCuotaVenceHoy, formatDate, getSemanaActual, semanaDesdeAplica } from '../utils/date';
 import { formatCurrency } from '../utils/format';
 import { Turno } from '../types';
 
@@ -49,7 +49,7 @@ const Acceso = () => {
         (turno.alumnoIds || []).includes(alumnoId) &&
         (() => {
           const ins = inscripciones.find((i) => i.turnoId === turno.id && i.alumnoId === alumnoId);
-          return !ins || ins.semanaDesde <= semana;
+          return semanaDesdeAplica(ins?.semanaDesde, semana);
         })();
 
       const recupera = recuperaciones.some((r) => r.turnoId === turno.id && r.alumnoId === alumnoId);

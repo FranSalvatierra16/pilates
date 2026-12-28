@@ -2,38 +2,18 @@ import crypto from 'node:crypto';
 import { getPool } from '../db/index.js';
 import { getSucursalChatbot, assertCuotaAlDiaParaRecuperar } from './alumnos.js';
 import { avisarProfesorChatbot } from './whatsapp.js';
+import {
+  getSemanaActual,
+  semanaPortalSiguiente,
+  getFechaFromSemanaYDia,
+  canonicalizarSemana,
+  semanasEquivalentes,
+  semanaDesdeAplica,
+} from '../week.js';
+
+export { getSemanaActual, semanaPortalSiguiente, getFechaFromSemanaYDia };
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-
-export function getSemanaActual() {
-  const d = new Date();
-  const año = d.getFullYear();
-  const inicioAño = new Date(año, 0, 1);
-  const dias = Math.floor((d - inicioAño) / (24 * 60 * 60 * 1000));
-  const semana = Math.ceil((dias + inicioAño.getDay() + 1) / 7);
-  return `${año}-${String(semana).padStart(2, '0')}`;
-}
-
-export function semanaPortalSiguiente(s) {
-  const [y, w] = String(s || '')
-    .split('-')
-    .map((x) => Number(x));
-  if (!y || Number.isNaN(w)) return s;
-  if (w >= 52) return `${y + 1}-01`;
-  return `${y}-${String(w + 1).padStart(2, '0')}`;
-}
-
-export function getFechaFromSemanaYDia(semana, diaSemana) {
-  const [y, w] = String(semana || '').split('-').map(Number);
-  if (!y || !w || Number.isNaN(Number(diaSemana))) return '';
-  const jan1 = new Date(y, 0, 1);
-  const dayOfJan1 = jan1.getDay();
-  const mondayOffset = dayOfJan1 === 0 ? 6 : dayOfJan1 - 1;
-  const mondayWeek1 = new Date(y, 0, 1 - mondayOffset);
-  const d = new Date(mondayWeek1);
-  d.setDate(d.getDate() + (w - 1) * 7 + Number(diaSemana));
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 function formatoFechaCorta(fecha) {
   if (!fecha) return '';
@@ -89,11 +69,11 @@ export async function listarClasesParaLiberar(alumno) {
     const etiquetaSemana = semana === semanaActual ? 'Esta semana' : 'Próxima semana';
     for (const t of turnos) {
       const desde = insByTurno.get(t.id);
-      if (desde && desde > semana) continue;
+      if (desde && !semanaDesdeAplica(desde, semana)) continue;
 
       const { rows: lib } = await db.query(
-        'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3 LIMIT 1',
-        [t.id, alumno.id, semana]
+        'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3) LIMIT 1',
+        [t.id, alumno.id, semanasEquivalentes(semana)]
       );
       const yaLiberada = lib.length > 0;
       const fecha = getFechaFromSemanaYDia(semana, t.dia_semana);
@@ -180,7 +160,7 @@ export async function liberarClaseFija(alumno, turnoId, semana, meta = {}) {
   const db = await getPool();
   if (!db) throw new Error('Base de datos no configurada');
 
-  const semanaVista = String(semana || '').trim() || getSemanaActual();
+  const semanaVista = canonicalizarSemana(String(semana || '').trim() || getSemanaActual());
   const tipo = meta.tipo === 'recuperacion' || meta.recuperacionId ? 'recuperacion' : 'fija';
 
   if (tipo === 'recuperacion') {
@@ -195,9 +175,9 @@ export async function liberarClaseFija(alumno, turnoId, semana, meta = {}) {
     } else {
       const { rows } = await db.query(
         `SELECT id, turno_id, semana, usa_credito FROM recuperaciones
-         WHERE alumno_id = $1 AND turno_id = $2 AND semana = $3
+         WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3)
          LIMIT 1`,
-        [alumno.id, turnoId, semanaVista]
+        [alumno.id, turnoId, semanasEquivalentes(semanaVista)]
       );
       rec = rows[0] || null;
     }
@@ -277,13 +257,13 @@ export async function liberarClaseFija(alumno, turnoId, semana, meta = {}) {
     'SELECT semana_desde FROM inscripciones_turno WHERE turno_id = $1 AND alumno_id = $2 LIMIT 1',
     [turnoId, alumno.id]
   );
-  if (insRows.length > 0 && insRows[0].semana_desde > semanaVista) {
+  if (insRows.length > 0 && !semanaDesdeAplica(insRows[0].semana_desde, semanaVista)) {
     throw Object.assign(new Error('Todavía no tenés esa clase asignada en esa semana.'), { status: 400 });
   }
 
   const { rows: libRows } = await db.query(
-    'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3',
-    [turnoId, alumno.id, semanaVista]
+    'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3)',
+    [turnoId, alumno.id, semanasEquivalentes(semanaVista)]
   );
   if (libRows.length > 0) {
     return { ok: true, liberacionId: libRows[0].id, yaEstaba: true, tipo: 'fija', turno: t, semana: semanaVista };
@@ -347,16 +327,16 @@ async function ocupacionTurnoSemana(db, turno, semana, sucursalId) {
   const insMap = new Map(insRows.map((r) => [String(r.alumno_id), r.semana_desde]));
 
   const { rows: libRows } = await db.query(
-    'SELECT alumno_id FROM liberaciones_semana WHERE turno_id = $1 AND semana = $2',
-    [turnoId, semana]
+    'SELECT alumno_id FROM liberaciones_semana WHERE turno_id = $1 AND semana = ANY($2)',
+    [turnoId, semanasEquivalentes(semana)]
   );
   const liberados = new Set(libRows.map((r) => String(r.alumno_id)));
 
   const ids = (turno.alumno_ids || []).map(String);
   const candidateIds = new Set(ids);
   const { rows: recRows } = await db.query(
-    'SELECT id, alumno_id FROM recuperaciones WHERE turno_id = $1 AND semana = $2',
-    [turnoId, semana]
+    'SELECT id, alumno_id FROM recuperaciones WHERE turno_id = $1 AND semana = ANY($2)',
+    [turnoId, semanasEquivalentes(semana)]
   );
   for (const r of recRows) candidateIds.add(String(r.alumno_id));
 
@@ -374,7 +354,7 @@ async function ocupacionTurnoSemana(db, turno, semana, sucursalId) {
   for (const aid of ids) {
     if (!valid.has(aid)) continue;
     const desde = insMap.get(aid);
-    if (desde && String(desde) > String(semana)) continue;
+        if (desde && !semanaDesdeAplica(desde, semana)) continue;
     if (liberados.has(aid)) continue;
     fijos.add(aid);
   }
@@ -463,7 +443,7 @@ async function ocupacionBulk(db, turnos, semanas, sucursalId) {
       for (const aid of ids) {
         if (!valid.has(aid)) continue;
         const desde = insMap.get(aid);
-        if (desde && String(desde) > String(semana)) continue;
+        if (desde && !semanaDesdeAplica(desde, semana)) continue;
         if (liberados.has(aid)) continue;
         fijos.add(aid);
       }
@@ -542,7 +522,7 @@ export async function listarClasesParaRecuperar(alumno) {
     for (const t of turnos) {
       const esFija =
         (t.alumno_ids || []).includes(alumno.id) &&
-        (!insByTurno.has(t.id) || insByTurno.get(t.id) <= semana);
+        (!insByTurno.has(t.id) || semanaDesdeAplica(insByTurno.get(t.id), semana));
 
       if (esFija && !libPropia.has(`${t.id}|${semana}`)) continue;
       if (yaRec.has(`${t.id}|${semana}`)) continue;
@@ -591,7 +571,7 @@ export async function anotarRecuperacion(alumno, turnoId, semana) {
   const db = await getPool();
   if (!db) throw new Error('Base de datos no configurada');
 
-  const semanaVista = String(semana || '').trim() || getSemanaActual();
+  const semanaVista = canonicalizarSemana(String(semana || '').trim() || getSemanaActual());
   if (semanaVista !== getSemanaActual()) {
     throw Object.assign(new Error('Solo podés recuperar en la semana actual.'), { status: 400 });
   }
@@ -611,8 +591,8 @@ export async function anotarRecuperacion(alumno, turnoId, semana) {
   const t = turnoRows[0];
 
   const { rows: exist } = await db.query(
-    'SELECT id FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = $3',
-    [alumno.id, turnoId, semanaVista]
+    'SELECT id FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3)',
+    [alumno.id, turnoId, semanasEquivalentes(semanaVista)]
   );
   if (exist.length > 0) {
     return { ok: true, recuperacionId: exist[0].id, yaEstaba: true, turno: t, semana: semanaVista };
@@ -624,11 +604,11 @@ export async function anotarRecuperacion(alumno, turnoId, semana) {
   );
   const esFija =
     (t.alumno_ids || []).includes(alumno.id) &&
-    (insRows.length === 0 || insRows[0].semana_desde <= semanaVista);
+    (insRows.length === 0 || semanaDesdeAplica(insRows[0].semana_desde, semanaVista));
   if (esFija) {
     const { rows: libPropia } = await db.query(
-      'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = $3 LIMIT 1',
-      [turnoId, alumno.id, semanaVista]
+      'SELECT id FROM liberaciones_semana WHERE turno_id = $1 AND alumno_id = $2 AND semana = ANY($3) LIMIT 1',
+      [turnoId, alumno.id, semanasEquivalentes(semanaVista)]
     );
     if (libPropia.length === 0) {
       throw Object.assign(

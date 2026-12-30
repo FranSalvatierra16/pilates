@@ -532,7 +532,7 @@ export const API_ENDPOINTS: ApiEndpointDoc[] = [
     method: 'POST',
     path: '/api/recuperaciones',
     auth: 'jwt',
-    body: '{ "id": "...", "turnoId": "...", "alumnoId": "...", "semana": "2026-27", "usaCredito": true }',
+    body: '{ "id": "...", "turnoId": "...", "alumnoId": "...", "semana": "2026-27" }',
   },
   {
     group: 'Calendario',

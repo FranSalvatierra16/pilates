@@ -387,9 +387,10 @@ export const storageHybrid = {
       if (useApi()) return await storageApi.recuperaciones.getBySemana(semana);
       return storage.recuperaciones.getBySemana(semana);
     },
-    add: async (recuperacion: Recuperacion): Promise<void> => {
-      if (useApi()) await storageApi.recuperaciones.add(recuperacion);
-      else storage.recuperaciones.add(recuperacion);
+    add: async (recuperacion: Recuperacion): Promise<{ usaCredito: boolean; clasesParaRecuperar: number } | undefined> => {
+      if (useApi()) return await storageApi.recuperaciones.add(recuperacion);
+      storage.recuperaciones.add(recuperacion);
+      return undefined;
     },
     delete: async (id: string): Promise<void> => {
       if (useApi()) await storageApi.recuperaciones.delete(id);

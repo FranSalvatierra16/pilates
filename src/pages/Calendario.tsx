@@ -1137,8 +1137,8 @@ const Calendario = () => {
         const limiteSemanal = actividad?.clasesPorSemana ?? null;
         const clasesUsadasSemana = getClasesUsadasSemanaAlumno(alumnoSeleccionado);
         let clasesParaRecuperar = alumnoActual.clasesParaRecuperar || 0;
-        const usaCredito = limiteSemanal != null && clasesUsadasSemana >= limiteSemanal;
-        if (usaCredito && clasesParaRecuperar <= 0) {
+        const planCompleto = limiteSemanal != null && clasesUsadasSemana >= limiteSemanal;
+        if (planCompleto && clasesParaRecuperar <= 0) {
           const ok = await toast.confirm(
             `${alumnoActual.nombre} ${alumnoActual.apellido} no tiene clases para recuperar. ¿Le agregás 1 y la anotás igual?`,
             {
@@ -1154,6 +1154,7 @@ const Calendario = () => {
             prev.map((a) => (a.id === alumnoSeleccionado ? { ...a, clasesParaRecuperar: 1 } : a))
           );
         }
+        const usaCredito = clasesParaRecuperar > 0;
         const rec: Recuperacion = {
           id: Date.now().toString(),
           turnoId: turnoDestinoFijo?.id ?? '',
@@ -1176,12 +1177,20 @@ const Calendario = () => {
           await storageHybrid.turnos.add(nuevoTurno);
           rec.turnoId = nuevoTurno.id;
         }
-        await storageHybrid.recuperaciones.add(rec);
-        if (usaCredito) {
+        const guardada = await storageHybrid.recuperaciones.add(rec);
+        if (!guardada && usaCredito) {
+          // Modo local: con API el descuento lo hace el servidor junto con la anotación.
           await storageHybrid.alumnos.update(alumnoSeleccionado, {
             clasesParaRecuperar: Math.max(0, clasesParaRecuperar - 1),
           });
         }
+        const desconto = guardada ? guardada.usaCredito : usaCredito;
+        const saldoFinal = guardada ? guardada.clasesParaRecuperar : Math.max(0, clasesParaRecuperar - 1);
+        toast.success(
+          desconto
+            ? `Anotada para recuperar. Se descontó 1 crédito, le quedan ${saldoFinal}.`
+            : 'Anotada para recuperar. No tenía créditos, no se descontó nada.'
+        );
       } else {
         if (turnosEnSlot.length > 0) {
           if (totalEnTurno >= cupo) {
@@ -3491,6 +3500,11 @@ const Calendario = () => {
                       {cuotaVencidaAlum && (
                         <p className="text-xs text-red-700 mt-2">
                           Cuota vencida ({formatDate(fechaCuota)}). La alumna no puede recuperar sola hasta regularizar; desde acá podés anotar igual.
+                        </p>
+                      )}
+                      {n > 0 && (
+                        <p className="text-xs text-violet-800 mt-2">
+                          Al anotarla se descuenta 1 (le quedan {n - 1}).
                         </p>
                       )}
                       {n <= 0 && (

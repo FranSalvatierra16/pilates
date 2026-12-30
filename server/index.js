@@ -6643,7 +6643,7 @@ app.post('/api/recuperaciones', async (req, res) => {
     const db = await getPool();
     if (!db) return res.status(503).json({ error: 'Base de datos no configurada' });
     const sid = req.user?.sucursalId;
-    const { turnoId, alumnoId, semana: semanaRaw, usaCredito } = req.body || {};
+    const { turnoId, alumnoId, semana: semanaRaw } = req.body || {};
     const semana = canonicalizarSemana(semanaRaw);
     if (!turnoId || !alumnoId || !semanaRaw) return res.status(400).json({ error: 'Faltan turnoId, alumnoId o semana' });
     const { rows: turnoRows } = await db.query(
@@ -6663,15 +6663,32 @@ app.post('/api/recuperaciones', async (req, res) => {
       return String(a.id).localeCompare(String(b.id));
     });
     const turnoIdFinal = sorted.length ? sorted[0].id : turnoId;
-    const { rows: dupRec } = await db.query(
-      'SELECT id FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3) LIMIT 1',
-      [alumnoId, turnoIdFinal, semanasEquivalentes(semana)]
-    );
-    if (dupRec.length > 0) {
-      return res.json({ id: dupRec[0].id, turnoId: turnoIdFinal, alumnoId, semana, usaCredito: !!usaCredito });
-    }
     const id = crypto.randomUUID();
-    await withCupoSlotLock(db, sid, turnoRows[0].dia_semana, turnoRows[0].hora, semana, async (client) => {
+    // Anotación y descuento van en la misma transacción: si el alumno tiene crédito, siempre se descuenta 1.
+    const resultado = await withCupoSlotLock(db, sid, turnoRows[0].dia_semana, turnoRows[0].hora, semana, async (client) => {
+      const { rows: alumnoRows } = await client.query(
+        'SELECT id, COALESCE(clases_para_recuperar, 0) AS saldo FROM alumnos WHERE id = $1 AND sucursal_id = $2 FOR UPDATE',
+        [alumnoId, sid]
+      );
+      if (alumnoRows.length === 0) {
+        const err = new Error('Alumno no encontrado');
+        err.status = 404;
+        throw err;
+      }
+      const saldo = Math.max(0, Number(alumnoRows[0].saldo) || 0);
+      const { rows: dupRec } = await client.query(
+        'SELECT id, usa_credito FROM recuperaciones WHERE alumno_id = $1 AND turno_id = $2 AND semana = ANY($3) LIMIT 1',
+        [alumnoId, turnoIdFinal, semanasEquivalentes(semana)]
+      );
+      if (dupRec.length > 0) {
+        return { id: dupRec[0].id, usaCredito: !!dupRec[0].usa_credito, clasesParaRecuperar: saldo, yaExistia: true };
+      }
+      const usaCredito = saldo > 0;
+      let origenCredito = null;
+      if (usaCredito) {
+        const pack = await computePortalPackWeek(client, { id: alumnoId }, semana, []);
+        origenCredito = pack.liberacionesPendientesTotales > 0 ? 'liberacion' : 'saldo';
+      }
       const ocupacion = await ocupacionEfectivaSlotSemana(
         client,
         sid,
@@ -6685,9 +6702,15 @@ app.post('/api/recuperaciones', async (req, res) => {
         throw err;
       }
       await client.query(
-        'INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, created_at) VALUES ($1, $2, $3, $4, $5, NOW())',
-        [id, turnoIdFinal, alumnoId, semana, !!usaCredito]
+        'INSERT INTO recuperaciones (id, turno_id, alumno_id, semana, usa_credito, origen_credito, created_at) VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+        [id, turnoIdFinal, alumnoId, semana, usaCredito, origenCredito]
       );
+      if (usaCredito) {
+        await client.query(
+          'UPDATE alumnos SET clases_para_recuperar = GREATEST(0, COALESCE(clases_para_recuperar, 0) - 1) WHERE id = $1 AND sucursal_id = $2',
+          [alumnoId, sid]
+        );
+      }
       const despues = await ocupacionEfectivaSlotSemana(
         client,
         sid,
@@ -6700,9 +6723,11 @@ app.post('/api/recuperaciones', async (req, res) => {
         err.status = 400;
         throw err;
       }
+      return { id, usaCredito, clasesParaRecuperar: usaCredito ? saldo - 1 : saldo, yaExistia: false };
     });
-    await invalidateActividadArrastrePortal(db, alumnoId);
-    res.status(201).json({ id, turnoId: turnoIdFinal, alumnoId, semana, usaCredito: !!usaCredito, createdAt: new Date().toISOString() });
+    const { yaExistia, ...datos } = resultado;
+    if (!yaExistia) await invalidateActividadArrastrePortal(db, alumnoId);
+    res.status(yaExistia ? 200 : 201).json({ ...datos, turnoId: turnoIdFinal, alumnoId, semana, createdAt: new Date().toISOString() });
   } catch (e) {
     console.error(e);
     res.status(e.status || 500).json({ error: e.message });

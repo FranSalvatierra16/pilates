@@ -247,7 +247,8 @@ export const storageApi = {
   recuperaciones: {
     getBySemana: (semana: string): Promise<Recuperacion[]> =>
       request<Recuperacion[]>(`/api/recuperaciones/by-semana/${encodeURIComponent(semana)}`),
-    add: (recuperacion: Recuperacion): Promise<void> =>
+    /** El servidor decide y aplica el descuento de crédito; devuelve el saldo resultante. */
+    add: (recuperacion: Recuperacion): Promise<{ usaCredito: boolean; clasesParaRecuperar: number }> =>
       request('/api/recuperaciones', { method: 'POST', body: JSON.stringify(recuperacion) }),
     delete: (id: string): Promise<void> => request(`/api/recuperaciones/${id}`, { method: 'DELETE' }),
     deleteBySemana: (semana: string): Promise<void> =>
